@@ -1,0 +1,292 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --canvas: #faf6f0;
+    --surface: #fffdf9;
+    --surface-muted: #f2ebe0;
+    --border: #e4daca;
+    --ink: #221f1a;
+    --ink-secondary: #5c5347;
+    --ink-muted: #7a6f61;
+    --accent: #14635c;
+    --accent-hover: #0e4c46;
+    --accent-soft: #e2f1ee;
+  }
+
+  .dark {
+    --canvas: #101716;
+    --surface: #182220;
+    --surface-muted: #202d2a;
+    --border: #2a3b37;
+    --ink: #f4efe6;
+    --ink-secondary: #b6c2bc;
+    --ink-muted: #8b9992;
+    --accent: #78c6b7;
+    --accent-hover: #94d7ca;
+    --accent-soft: #1b332e;
+  }
+
+  html {
+    font-family: 'Vazirmatn', system-ui, -apple-system, sans-serif;
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html.large-text {
+    font-size: 112.5%;
+  }
+
+  body {
+    overflow-x: hidden;
+    background-color: var(--canvas);
+    color: var(--ink);
+  }
+}
+
+.font-poetic {
+  font-family: 'Amiri', 'Vazirmatn', Georgia, serif;
+}
+
+.font-companion-soft {
+  font-family: 'Harmattan', 'Vazirmatn', system-ui, sans-serif;
+  line-height: 1.9;
+  letter-spacing: 0.005em;
+}
+
+.font-companion-literary {
+  font-family: 'Noto Naskh Arabic', 'Amiri', 'Vazirmatn', Georgia, serif;
+  line-height: 1.95;
+  letter-spacing: 0.004em;
+}
+
+.font-companion-modern {
+  font-family: 'Vazirmatn', system-ui, -apple-system, sans-serif;
+  line-height: 1.85;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.sanctuary-surface {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.sanctuary-muted {
+  background-color: var(--surface-muted);
+}
+
+:root {
+  --eitaa-safe-top: 0px;
+  --eitaa-safe-bottom: 0px;
+  --eitaa-safe-left: 0px;
+  --eitaa-safe-right: 0px;
+  --eitaa-content-safe-top: 0px;
+  --eitaa-content-safe-bottom: 0px;
+}
+
+.pt-safe {
+  padding-top: max(
+    0px,
+    calc(var(--eitaa-safe-top) + var(--eitaa-content-safe-top)),
+    var(--tg-safe-area-inset-top, 0px),
+    env(safe-area-inset-top, 0px)
+  );
+}
+
+.pb-safe {
+  padding-bottom: max(
+    0.5rem,
+    calc(var(--eitaa-safe-bottom) + var(--eitaa-content-safe-bottom)),
+    var(--tg-safe-area-inset-bottom, 0px),
+    env(safe-area-inset-bottom, 0px)
+  );
+}
+
+/* Smooth scrollbar hiding for horizontal segmented controls on mobile */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Breath orb gentle hardware-accelerated animation */
+@media (prefers-reduced-motion: no-preference) {
+  .breath-orb {
+    transition-property: transform, opacity;
+    transition-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+
+  @keyframes subtle-rise {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .animate-enter {
+    animation: subtle-rise 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  @keyframes cozy-float-up {
+    0% {
+      opacity: 0;
+      transform: translateY(6px) scale(0.75);
+    }
+    25% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+      transform: translateY(-48px) scale(1.12);
+    }
+  }
+
+  @keyframes cozy-drop-fall {
+    0% {
+      opacity: 0;
+      transform: translateY(-28px);
+    }
+    20% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+      transform: translateY(42px);
+    }
+  }
+
+  @keyframes cozy-steam-rise {
+    0% {
+      opacity: 0;
+      transform: translateY(6px) scale(0.9);
+    }
+    40% {
+      opacity: 0.7;
+    }
+    100% {
+      opacity: 0;
+      transform: translateY(-26px) scale(1.18);
+    }
+  }
+
+  @keyframes cozy-gentle-bob {
+    0%, 100% {
+      transform: translateY(0px);
+    }
+    50% {
+      transform: translateY(-3px);
+    }
+  }
+
+  @keyframes cozy-pop-in {
+    0% {
+      opacity: 0;
+      transform: scale(0.72) translateY(8px);
+    }
+    100% {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+    }
+  }
+
+  .animate-cozy-float {
+    animation: cozy-float-up 1100ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  .animate-cozy-drop {
+    animation: cozy-drop-fall 850ms ease-in forwards;
+  }
+
+  .animate-cozy-steam {
+    animation: cozy-steam-rise 2200ms ease-in-out infinite;
+  }
+
+  .animate-cozy-bob {
+    animation: cozy-gentle-bob 2800ms ease-in-out infinite;
+  }
+
+  .animate-cozy-pop {
+    animation: cozy-pop-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  @keyframes cozy-ripple-expand {
+    0% {
+      opacity: 0.85;
+      transform: translate(-50%, -50%) scale(0.25);
+    }
+    100% {
+      opacity: 0;
+      transform: translate(-50%, -50%) scale(2.8);
+    }
+  }
+
+  .animate-cozy-ripple {
+    animation: cozy-ripple-expand 1100ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  @keyframes eq-bounce {
+    0%, 100% {
+      transform: scaleY(0.32);
+    }
+    50% {
+      transform: scaleY(1);
+    }
+  }
+
+  .animate-eq-1 {
+    animation: eq-bounce 820ms ease-in-out infinite;
+    transform-origin: bottom;
+  }
+
+  .animate-eq-2 {
+    animation: eq-bounce 660ms ease-in-out 180ms infinite;
+    transform-origin: bottom;
+  }
+
+  .animate-eq-3 {
+    animation: eq-bounce 940ms ease-in-out 320ms infinite;
+    transform-origin: bottom;
+  }
+}
+
+/* Range input styling for serene ambient mixer */
+input[type='range'].sokoon-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--border);
+  outline: none;
+}
+
+input[type='range'].sokoon-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 3px solid var(--surface);
+  box-shadow: 0 2px 6px rgba(20, 83, 74, 0.28);
+  cursor: pointer;
+}
+
+input[type='range'].sokoon-slider::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 3px solid var(--surface);
+  box-shadow: 0 2px 6px rgba(20, 83, 74, 0.28);
+  cursor: pointer;
+}

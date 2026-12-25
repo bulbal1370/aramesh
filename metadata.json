@@ -1,0 +1,6 @@
+{
+  "name": "سُکون — همراه آرامش و سلامت روان",
+  "description": "همراه فارسی آرامش، تمرین تنفس، صدای طبیعت، نمودار حال هفتگی، شکرگزاری روزانه، دفترچه شخصی، فال حافظ و مدیریت کامل تنظیمات.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
