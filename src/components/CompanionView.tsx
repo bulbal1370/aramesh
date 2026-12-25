@@ -27,8 +27,10 @@ import {
 import sanctuaryImage from '../assets/images/companion_sanctuary_nook_1798185784531.jpg';
 import {FAMILY_BOUNDARY_SCENARIOS} from '../data/content';
 import {
+  activateCompanionSubscription,
   addCompanionCredits,
   clearPendingZarinpalOrder,
+  computeDiscountedFee,
   consumeCompanionRequest,
   formatToman,
   getCompanionQuotaStatus,
@@ -37,16 +39,24 @@ import {
   savePendingZarinpalOrder,
   subscribeAdminStore,
   type CompanionBillingConfig,
+  type CompanionPlanId,
   type CompanionQuotaStatus,
 } from '../lib/adminStore';
 import {ambientAudio} from '../lib/audioEngine';
 import {triggerHaptic} from '../lib/eitaaSdk';
 import {buildLocalCompanionReply, buildLocalTaarof, buildLocalTellMe} from '../lib/localCompanion';
-import {DEFAULT_COMPANION_PREFS, createId, formatPersianTime, toPersianDigits} from '../lib/storage';
+import {
+  DEFAULT_COMPANION_PREFS,
+  createId,
+  formatPersianDate,
+  formatPersianTime,
+  toPersianDigits,
+} from '../lib/storage';
 import {
   IranianSandboxGateway,
   type SandboxPaymentResult,
 } from './IranianSandboxGateway';
+import {RelatedSectionsBar} from './RelatedSectionsBar';
 import type {
   ChatMessage,
   CompanionAmbiance,
@@ -78,7 +88,7 @@ interface CompanionViewProps {
   onStartBreath: (presetId: string) => void;
   activeMode: CompanionMode;
   onChangeMode: (mode: CompanionMode) => void;
-  onJump: (tab: NavTab, subTab?: string) => void;
+  onJump: (tab: NavTab, subTab?: string, preset?: string) => void;
 }
 
 type CompanionSubTab = 'chat' | 'tellme' | 'taarof' | 'settings';
@@ -344,7 +354,7 @@ export function CompanionView({
   );
   const [quota, setQuota] = useState<CompanionQuotaStatus>(() => getCompanionQuotaStatus());
   const [paywallOpen, setPaywallOpen] = useState(false);
-  const [selectedCreditPlan, setSelectedCreditPlan] = useState<'single' | 'pack' | null>(null);
+  const [selectedCreditPlan, setSelectedCreditPlan] = useState<CompanionPlanId | null>(null);
   const [creditNotice, setCreditNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -458,7 +468,72 @@ export function CompanionView({
     return true;
   };
 
-  const handleOpenCreditCheckout = (plan: 'single' | 'pack') => {
+  const resolvePlanDetails = (plan: CompanionPlanId) => {
+    if (plan === 'monthly') {
+      const price = computeDiscountedFee(
+        billingConfig.monthlyFeeToman,
+        billingConfig.monthlyDiscountPercent,
+      );
+      return {
+        title: billingConfig.monthlyTitle || 'اشتراک ماهانه همراه',
+        amountToman: price.finalFee,
+        originalFee: price.originalFee,
+        discountPercent: price.discountPercent,
+        savings: price.savings,
+        credits: billingConfig.monthlyUnlimited ? 0 : billingConfig.monthlyCredits,
+        unlimited: billingConfig.monthlyUnlimited,
+        slot: 'اشتراک ۳۰ روزه',
+        mode: billingConfig.monthlyUnlimited
+          ? 'نامحدود'
+          : `${toPersianDigits(billingConfig.monthlyCredits)} درخواست`,
+      };
+    }
+    if (plan === 'yearly') {
+      const price = computeDiscountedFee(
+        billingConfig.yearlyFeeToman,
+        billingConfig.yearlyDiscountPercent,
+      );
+      return {
+        title: billingConfig.yearlyTitle || 'اشتراک سالیانه همراه',
+        amountToman: price.finalFee,
+        originalFee: price.originalFee,
+        discountPercent: price.discountPercent,
+        savings: price.savings,
+        credits: billingConfig.yearlyUnlimited ? 0 : billingConfig.yearlyCredits,
+        unlimited: billingConfig.yearlyUnlimited,
+        slot: 'اشتراک ۳۶۵ روزه',
+        mode: billingConfig.yearlyUnlimited
+          ? 'نامحدود'
+          : `${toPersianDigits(billingConfig.yearlyCredits)} درخواست`,
+      };
+    }
+    if (plan === 'pack') {
+      return {
+        title: `بسته ${toPersianDigits(billingConfig.packCredits)} درخواست اضافه همراه`,
+        amountToman: billingConfig.packFeeToman,
+        originalFee: billingConfig.packFeeToman,
+        discountPercent: 0,
+        savings: 0,
+        credits: billingConfig.packCredits,
+        unlimited: false,
+        slot: 'اعتبار دائمی',
+        mode: 'بدون انقضا',
+      };
+    }
+    return {
+      title: '۱ درخواست اضافه همراه',
+      amountToman: billingConfig.extraMessageFeeToman,
+      originalFee: billingConfig.extraMessageFeeToman,
+      discountPercent: 0,
+      savings: 0,
+      credits: 1,
+      unlimited: false,
+      slot: 'اعتبار دائمی',
+      mode: 'بدون انقضا',
+    };
+  };
+
+  const handleOpenCreditCheckout = (plan: CompanionPlanId) => {
     setSelectedCreditPlan(plan);
     setPaywallOpen(false);
   };
@@ -466,16 +541,12 @@ export function CompanionView({
   const handleCreditGatewayResult = (result: SandboxPaymentResult) => {
     clearPendingZarinpalOrder();
     if (!selectedCreditPlan) return;
-    const credits = selectedCreditPlan === 'pack' ? billingConfig.packCredits : 1;
-    const pkgTitle =
-      selectedCreditPlan === 'pack'
-        ? `بسته ${toPersianDigits(billingConfig.packCredits)} درخواست اضافه همراه`
-        : '۱ درخواست اضافه همراه';
+    const planInfo = resolvePlanDetails(selectedCreditPlan);
 
     recordSandboxTransaction({
       psychologistId: 'companion_credits',
-      psychologistName: 'بخش همراه آرامش',
-      packageTitle: pkgTitle,
+      psychologistName: 'همراه همدل',
+      packageTitle: planInfo.title,
       amountToman: result.amountToman,
       gateway: result.gateway,
       gatewayLabel: result.gatewayLabel,
@@ -485,11 +556,23 @@ export function CompanionView({
     });
 
     if (result.status === 'success') {
-      addCompanionCredits(credits);
+      if (selectedCreditPlan === 'monthly' || selectedCreditPlan === 'yearly') {
+        activateCompanionSubscription(
+          selectedCreditPlan,
+          planInfo.title,
+          planInfo.unlimited,
+          planInfo.credits,
+        );
+        setCreditNotice(
+          `${planInfo.title} با کد پیگیری ${toPersianDigits(result.trackingCode)} فعال شد (پرداخت آزمایشی).`,
+        );
+      } else {
+        addCompanionCredits(planInfo.credits);
+        setCreditNotice(
+          `${toPersianDigits(planInfo.credits)} درخواست اضافه با کد پیگیری ${toPersianDigits(result.trackingCode)} به حسابت اضافه شد (پرداخت آزمایشی).`,
+        );
+      }
       setQuota(getCompanionQuotaStatus());
-      setCreditNotice(
-        `${toPersianDigits(credits)} درخواست اضافه با کد پیگیری ${toPersianDigits(result.trackingCode)} به حسابت اضافه شد (پرداخت آزمایشی).`,
-      );
       window.setTimeout(() => setCreditNotice(null), 5000);
     } else if (result.status === 'failed') {
       setCreditNotice('پرداخت آزمایشی ناموفق بود و اعتباری اضافه نشد.');
@@ -630,93 +713,21 @@ export function CompanionView({
   const companionTabs: Array<{
     id: CompanionSubTab;
     label: string;
-    desc: string;
     icon: typeof MessageCircleHeart;
   }> = [
-    {id: 'chat', label: 'درددل و همراهی', desc: 'گفت‌وگوی امن و بی‌قضاوت', icon: MessageCircleHeart},
-    {id: 'tellme', label: 'یک دلگرمیِ کوتاه', desc: 'پاسخی نرم برای همین لحظه', icon: HeartHandshake},
-    {id: 'taarof', label: 'گفت‌وگوی محترمانه', desc: 'جملات آماده برای مرزبندی', icon: MessageSquareText},
-    {id: 'settings', label: 'تنظیمات همراه', desc: 'فونت، فضا، لحن و حریم امن', icon: Settings2},
+    {id: 'chat', label: 'درددل', icon: MessageCircleHeart},
+    {id: 'tellme', label: 'دلگرمی کوتاه', icon: HeartHandshake},
+    {id: 'taarof', label: 'گفت‌وگوی محترمانه', icon: MessageSquareText},
+    {id: 'settings', label: 'تنظیمات', icon: Settings2},
   ];
 
   return (
-    <div className="space-y-6 animate-enter">
-      {/* Sanctuary Hero Card with warm morning nook artwork */}
-      <section
-        className={`relative overflow-hidden rounded-3xl border ${ambianceTheme.border} bg-gradient-to-l ${ambianceTheme.heroTint}`}
+    <div className="space-y-3 sm:space-y-4 animate-enter max-w-[920px] mx-auto">
+      {/* Slim single-row navigation bar — keeps the conversation front & center */}
+      <nav
+        aria-label="بخش‌های همراه همدل"
+        className="flex items-center gap-1 p-1 rounded-2xl bg-[#F2EBE0] dark:bg-[#1C2825] overflow-x-auto no-scrollbar"
       >
-        <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
-          <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-center space-y-3.5">
-            <p className="text-xs font-medium text-[#5C6660] dark:text-[#A4B3AE]">
-              <span>گوشه‌ی امنِ {companionDisplayName}</span>
-              <span className="mx-2" aria-hidden="true">·</span>
-              <span>محرمانه و فقط روی دستگاه تو</span>
-            </p>
-            <h1 className="font-companion-literary text-2xl sm:text-[2rem] font-semibold text-[#1E2B27] dark:text-[#F4EFE6] leading-[1.45] [text-wrap:balance]">
-              {greetingName
-                ? `${greetingName} جان، خوش آمدی؛ اینجا جای امنِ توست`
-                : 'خوش آمدی؛ اینجا جای امن و آرامِ توست'}
-            </h1>
-            <p
-              className={`${activeFontMeta.className} text-[16px] sm:text-[18px] text-[#4C5852] dark:text-[#C4CFCB] max-w-xl leading-[1.9]`}
-            >
-              اینجا نه عجله‌ای هست و نه قضاوتی. هر زمان دلت خواست درباره‌ی حالت بنویسی یا صحبت کنی، همه‌چیز روی دستگاه خودت محفوظ می‌ماند.
-            </p>
-            <div className="flex flex-wrap items-center gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic('select');
-                  setSubTab('chat');
-                }}
-                className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold cursor-pointer transition-colors ${ambianceTheme.accentBtn}`}
-              >
-                <MessageCircleHeart className="h-4 w-4" />
-                <span>شروعِ درددل</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic('select');
-                  setSubTab('settings');
-                }}
-                className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium border ${ambianceTheme.border} bg-white/70 dark:bg-[#192220]/70 text-[#2E3834] dark:text-[#E7EFEA] hover:bg-white dark:hover:bg-[#222D2A] cursor-pointer transition-colors`}
-              >
-                <SlidersHorizontal className="h-4 w-4" />
-                <span>تنظیمات فونت و فضا</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="lg:col-span-5 relative min-h-[190px] lg:min-h-[250px] overflow-hidden">
-            {!heroImgBroken ? (
-              <>
-                <img
-                  src={sanctuaryImage}
-                  alt="کنج آرام و آفتابی با پرده کتان، فنجان چای و شاخه اوکالیپتوس"
-                  referrerPolicy="no-referrer"
-                  onError={() => setHeroImgBroken(true)}
-                  className="h-full w-full object-cover object-center"
-                />
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-0 bg-gradient-to-t from-black/30 via-transparent to-transparent lg:bg-gradient-to-l lg:from-[#F7F1E7]/35 lg:via-transparent lg:to-transparent dark:lg:from-[#1A221F]/55"
-                />
-              </>
-            ) : (
-              <div className="h-full w-full flex flex-col items-center justify-center bg-[#E4ECE8] dark:bg-[#1C2A26] p-6 text-center">
-                <Sparkles className="h-8 w-8 text-[#1D5A52] dark:text-[#7FD0C0] mb-2" />
-                <p className="font-companion-literary text-lg text-[#1D5A52] dark:text-[#B9E2D9]">
-                  نفس بکش، در امانی
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* Spacious 4-tab Sub-Navigation Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {companionTabs.map((tab) => {
           const Icon = tab.icon;
           const active = subTab === tab.id;
@@ -728,48 +739,29 @@ export function CompanionView({
                 triggerHaptic('select');
                 setSubTab(tab.id);
               }}
-              className={`text-right p-3.5 sm:p-4 rounded-2xl border transition-all cursor-pointer flex items-center gap-3 min-h-[68px] ${
+              aria-current={active ? 'page' : undefined}
+              className={`min-h-[42px] px-3 sm:px-4 rounded-xl text-xs sm:text-[13px] font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 flex-1 ${
                 active
-                  ? `${ambianceTheme.accentBtn} border-transparent shadow-sm`
-                  : `sanctuary-surface text-[#221F1A] dark:text-[#F4EFE6] hover:border-[#1D5A52]/40 dark:hover:border-[#75C2B2]/40`
+                  ? ambianceTheme.accentBtn
+                  : 'text-[#5C5347] dark:text-[#A4B3AE] hover:text-[#221F1A] dark:hover:text-[#F4EFE6]'
               }`}
             >
-              <span
-                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                  active
-                    ? 'bg-white/20 dark:bg-black/15'
-                    : 'bg-[#F2ECE3] dark:bg-[#202C28] text-[#1D5A52] dark:text-[#7FD0C0]'
-                }`}
-              >
-                <Icon className="h-5 w-5" />
-              </span>
-              <span className="min-w-0">
-                <span className="block text-[13px] sm:text-sm font-bold leading-tight truncate">
-                  {tab.label}
-                </span>
-                <span
-                  className={`block text-[11px] mt-0.5 truncate ${
-                    active ? 'text-white/85 dark:text-[#0C1412]/80' : 'text-[#6E7D79] dark:text-[#8E9F99]'
-                  }`}
-                >
-                  {tab.desc}
-                </span>
-              </span>
+              <Icon className="h-4 w-4 shrink-0" />
+              <span>{tab.label}</span>
             </button>
           );
         })}
-      </div>
+      </nav>
 
-      {/* TAB 1: Serene Chat Sanctuary */}
+      {/* TAB 1: Focused Single-Viewport Chat Sanctuary */}
       {subTab === 'chat' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Chat Panel (primary calming space) */}
+        <div className="max-w-[820px] mx-auto">
           <div
-            className={`lg:col-span-8 lg:order-2 rounded-3xl border ${ambianceTheme.border} ${ambianceTheme.chatBg} flex flex-col min-h-[520px] max-h-[74vh] overflow-hidden`}
+            className={`rounded-3xl border ${ambianceTheme.border} ${ambianceTheme.chatBg} flex flex-col h-[calc(100dvh-188px)] md:h-[calc(100dvh-164px)] min-h-[420px] max-h-[760px] overflow-hidden`}
           >
             {/* Calm inner room bar */}
             <div
-              className={`px-4 sm:px-6 py-3.5 border-b ${ambianceTheme.border} bg-white/75 dark:bg-[#141D1B]/80 backdrop-blur-sm flex items-center justify-between gap-3`}
+              className={`px-3.5 sm:px-5 py-2.5 sm:py-3 border-b ${ambianceTheme.border} bg-white/75 dark:bg-[#141D1B]/80 backdrop-blur-sm flex items-center justify-between gap-2 shrink-0`}
             >
               <div className="min-w-0">
                 <p className="font-companion-literary text-lg font-semibold text-[#1E2B27] dark:text-[#F4EFE6] truncate">
@@ -802,34 +794,34 @@ export function CompanionView({
                   type="button"
                   onClick={() => setMobileControlsOpen((v) => !v)}
                   aria-label="تغییر لحن و حال گفتگو"
-                  className={`lg:hidden flex h-[38px] w-[38px] items-center justify-center rounded-xl border ${ambianceTheme.border} bg-white/80 dark:bg-[#1C2623] text-[#4C5852] dark:text-[#C4CFCB] cursor-pointer`}
+                  aria-expanded={mobileControlsOpen}
+                  className={`flex h-[38px] px-2.5 sm:px-3 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
+                    mobileControlsOpen
+                      ? `${ambianceTheme.accentBtn} border-transparent`
+                      : `${ambianceTheme.border} bg-white/80 dark:bg-[#1C2623] text-[#4C5852] dark:text-[#C4CFCB]`
+                  }`}
                 >
-                  <SlidersHorizontal className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSubTab('settings')}
-                  aria-label="تنظیمات فونت و آرامش همراه"
-                  title="تنظیمات همراه"
-                  className={`flex h-[38px] w-[38px] items-center justify-center rounded-xl border ${ambianceTheme.border} bg-white/80 dark:bg-[#1C2623] text-[#4C5852] dark:text-[#C4CFCB] hover:opacity-85 cursor-pointer`}
-                >
-                  <Settings2 className="h-4 w-4" />
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">لحن و فضا</span>
                 </button>
               </div>
             </div>
 
-            {/* Expandable quick mood/persona drawer on mobile */}
+            {/* Expandable quick mood/persona/clear drawer (available on mobile & desktop, hidden by default) */}
             {mobileControlsOpen && (
-              <div className={`lg:hidden px-4 py-3.5 border-b ${ambianceTheme.border} bg-white/85 dark:bg-[#182220] space-y-3`}>
+              <div className={`px-4 py-3 border-b ${ambianceTheme.border} bg-white/92 dark:bg-[#182220] space-y-3 shrink-0 animate-enter`}>
                 <div>
-                  <p className="text-xs font-medium text-[#6E7D79] dark:text-[#96A8A2] mb-1.5">لحن هم‌صحبت</p>
+                  <p className="text-[11px] font-bold text-[#6E7D79] dark:text-[#96A8A2] mb-1.5">لحن هم‌صحبت</p>
                   <div className="flex flex-wrap gap-1.5">
                     {PERSONAS.map((p) => (
                       <button
                         key={p.id}
                         type="button"
-                        onClick={() => setPersona(p.id)}
-                        className={`min-h-[36px] px-3 rounded-lg text-xs font-medium cursor-pointer ${
+                        onClick={() => {
+                          triggerHaptic('select');
+                          setPersona(p.id);
+                        }}
+                        className={`min-h-[34px] px-3 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
                           persona === p.id
                             ? ambianceTheme.accentBtn
                             : 'bg-[#F0EBE2] dark:bg-[#22302C] text-[#4C5852] dark:text-[#C4CFCB]'
@@ -841,14 +833,17 @@ export function CompanionView({
                   </div>
                 </div>
                 <div>
-                  <p className="text-xs font-medium text-[#6E7D79] dark:text-[#96A8A2] mb-1.5">حال و هوای گفتگو</p>
+                  <p className="text-[11px] font-bold text-[#6E7D79] dark:text-[#96A8A2] mb-1.5">حال و هوای گفتگو</p>
                   <div className="flex flex-wrap gap-1.5">
                     {MODES.map((m) => (
                       <button
                         key={m.id}
                         type="button"
-                        onClick={() => onChangeMode(m.id)}
-                        className={`min-h-[36px] px-3 rounded-lg text-xs font-medium cursor-pointer ${
+                        onClick={() => {
+                          triggerHaptic('select');
+                          onChangeMode(m.id);
+                        }}
+                        className={`min-h-[34px] px-3 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
                           activeMode === m.id
                             ? ambianceTheme.accentBtn
                             : 'bg-[#F0EBE2] dark:bg-[#22302C] text-[#4C5852] dark:text-[#C4CFCB]'
@@ -858,6 +853,55 @@ export function CompanionView({
                       </button>
                     ))}
                   </div>
+                </div>
+                <div className="pt-2 border-t border-[#EAE2D6] dark:border-[#243430] flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileControlsOpen(false);
+                      setSubTab('settings');
+                    }}
+                    className="min-h-[34px] px-3 inline-flex items-center gap-1.5 rounded-lg bg-[#F0EBE2] dark:bg-[#22302C] text-xs font-medium text-[#4C5852] dark:text-[#C4CFCB] cursor-pointer"
+                  >
+                    <Settings2 className="h-3.5 w-3.5" />
+                    <span>فونت و تنظیمات</span>
+                  </button>
+
+                  {messages.length > 0 && !confirmClearChat && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearChat(true)}
+                      className="min-h-[34px] px-3 inline-flex items-center gap-1.5 rounded-lg text-xs font-medium text-[#9E473C] dark:text-[#E1988E] hover:bg-[#F6E8E5] dark:hover:bg-[#311F1C] cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>پاک کردن گفتگو</span>
+                    </button>
+                  )}
+
+                  {confirmClearChat && (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-[#9E473C] dark:text-[#E1988E]">پاک شود؟</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClearChat();
+                          setConfirmClearChat(false);
+                          setMobileControlsOpen(false);
+                          flashSaved('صفحه‌ی گفتگو تازه و خالی شد.');
+                        }}
+                        className="min-h-[30px] px-2.5 rounded-lg bg-[#B84237] text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        بله
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearChat(false)}
+                        className="min-h-[30px] px-2.5 rounded-lg bg-[#F0EBE2] dark:bg-[#22302C] text-[11px] cursor-pointer"
+                      >
+                        خیر
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -1011,10 +1055,14 @@ export function CompanionView({
                 {quota.enabled && (
                   <div className="flex items-center gap-2 text-[11px] text-[#5C6B66] dark:text-[#9CB0AA] tabular-nums">
                     <span>
-                      {quota.freeRemaining > 0
-                        ? `رایگان امروز: ${toPersianDigits(quota.freeRemaining)} از ${toPersianDigits(quota.freeLimit)}`
-                        : `رایگان امروز تمام شد`}
-                      {quota.extraCredits > 0 ? ` · اعتبار اضافه: ${toPersianDigits(quota.extraCredits)}` : ''}
+                      {quota.activePlan !== 'none' && quota.planExpiresAt
+                        ? `${quota.planTitle || (quota.activePlan === 'yearly' ? 'اشتراک سالیانه' : 'اشتراک ماهانه')} فعال تا ${formatPersianDate(quota.planExpiresAt)}`
+                        : quota.freeRemaining > 0
+                          ? `رایگان امروز: ${toPersianDigits(quota.freeRemaining)} از ${toPersianDigits(quota.freeLimit)}`
+                          : `رایگان امروز تمام شد`}
+                      {quota.extraCredits > 0 && quota.activePlan === 'none'
+                        ? ` · اعتبار اضافه: ${toPersianDigits(quota.extraCredits)}`
+                        : ''}
                     </span>
                     <button
                       type="button"
@@ -1073,149 +1121,13 @@ export function CompanionView({
               </div>
             </div>
           </div>
-
-          {/* Serene Desktop Companion Rail */}
-          <aside className="hidden lg:block lg:col-span-4 lg:order-1 space-y-5 sanctuary-surface rounded-3xl p-6">
-            <div>
-              <p className="text-xs font-semibold text-[#6E7D79] dark:text-[#9EB0AA] mb-2.5">
-                لحنِ هم‌صحبت
-              </p>
-              <div className="space-y-2">
-                {PERSONAS.map((p) => {
-                  const active = persona === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => {
-                        triggerHaptic('select');
-                        setPersona(p.id);
-                      }}
-                      className={`w-full text-right p-3.5 rounded-2xl border cursor-pointer transition-colors ${
-                        active
-                          ? `bg-[#F1ECE3] dark:bg-[#1E2B27] ${ambianceTheme.border}`
-                          : 'bg-transparent border-transparent hover:bg-[#F7F3EC] dark:hover:bg-[#1B2522]'
-                      }`}
-                    >
-                      <p className="text-[14px] font-semibold text-[#221F1A] dark:text-[#F4EFE6]">
-                        {p.label}
-                      </p>
-                      <p className="text-xs text-[#6E7D79] dark:text-[#96A8A2] mt-0.5">{p.desc}</p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="pt-4 border-t border-[#E6DAC7]/80 dark:border-[#2A3B37]">
-              <p className="text-xs font-semibold text-[#6E7D79] dark:text-[#9EB0AA] mb-2.5">
-                الان چطور همراهت باشم؟
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {MODES.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => {
-                      triggerHaptic('select');
-                      onChangeMode(m.id);
-                    }}
-                    className={`min-h-[36px] px-3 rounded-xl text-xs font-medium cursor-pointer transition-colors ${
-                      activeMode === m.id
-                        ? ambianceTheme.accentBtn
-                        : 'bg-[#F2ECE3] dark:bg-[#1E2926] text-[#4C5852] dark:text-[#B4C3BD] hover:opacity-85'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-              <p className="text-xs text-[#6E7D79] dark:text-[#96A8A2] mt-3 leading-relaxed">
-                {activeModeObj.hint}
-              </p>
-            </div>
-
-            <div className="pt-4 border-t border-[#E6DAC7]/80 dark:border-[#2A3B37] space-y-3">
-              <div className="flex items-start gap-2.5 text-xs text-[#52605C] dark:text-[#A3B2AC] leading-relaxed">
-                <ShieldCheck className={`h-4 w-4 shrink-0 mt-0.5 ${ambianceTheme.accentText}`} />
-                <div>
-                  <p className="font-semibold text-[#221F1A] dark:text-[#F4EFE6]">
-                    {!memorySummary
-                      ? 'حافظه‌ی حال‌های اخیر: غیرفعال یا خالی'
-                      : localOnlyMode
-                        ? 'همدلیِ کاملاً آفلاین روی گوشی'
-                        : 'حافظه‌ی مهربان حال‌های اخیر روشن است'}
-                  </p>
-                  <p className="mt-0.5">
-                    {!memorySummary
-                      ? 'هر وقت دوست داشتی در صفحه امروز حالت را ثبت کن تا درکت کنم.'
-                      : localOnlyMode
-                        ? 'بدون هیچ ارسال به اینترنت، فقط روی همین دستگاه می‌ماند.'
-                        : 'چند حال اخیرت را برای همدلی بیشتر به یاد می‌سپارم.'}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setSubTab('settings')}
-                className={`w-full min-h-[42px] flex items-center justify-center gap-2 rounded-xl border ${ambianceTheme.border} text-xs font-semibold text-[#35433E] dark:text-[#DCE6E2] hover:bg-[#F7F3EC] dark:hover:bg-[#1E2926] cursor-pointer transition-colors`}
-              >
-                <Settings2 className="h-3.5 w-3.5" />
-                <span>تنظیمات فونت، نام و حریم امن</span>
-              </button>
-
-              {messages.length > 0 && !confirmClearChat && (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClearChat(true)}
-                  className="w-full min-h-[40px] flex items-center justify-center gap-2 rounded-xl text-xs font-medium text-[#9E473C] dark:text-[#E1988E] hover:bg-[#F6E8E5] dark:hover:bg-[#311F1C] cursor-pointer transition-colors"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>پاک کردن گفت‌وگوها</span>
-                </button>
-              )}
-
-              {confirmClearChat && (
-                <div className="rounded-2xl bg-[#F6E8E5] dark:bg-[#311F1C] p-3 space-y-2 text-center">
-                  <p className="text-xs text-[#6B2D26] dark:text-[#F4CFC9]">
-                    مطمئنی می‌خواهی همه‌ی پیام‌ها برداشته شوند؟
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClearChat();
-                        setConfirmClearChat(false);
-                        flashSaved('صفحه‌ی گفتگو تازه و خالی شد.');
-                      }}
-                      className="min-h-[36px] rounded-xl bg-[#B84237] text-white text-xs font-semibold cursor-pointer"
-                    >
-                      بله، پاک شود
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmClearChat(false)}
-                      className="min-h-[36px] rounded-xl bg-white/80 dark:bg-[#1F1716] text-[#4C5852] dark:text-[#E7EFEA] text-xs font-medium cursor-pointer"
-                    >
-                      نگهش دار
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <p className="text-[11px] text-[#7A847F] dark:text-[#8E9E98] leading-relaxed text-center">
-                جایگزین متخصص نیست · خط حمایت رایگان: <strong className="tabular-nums">۱۲۳</strong>
-              </p>
-            </div>
-          </aside>
         </div>
       )}
 
       {/* TAB 2: Gentle Quick Encouragement */}
       {subTab === 'tellme' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-6 sanctuary-surface rounded-3xl p-6 sm:p-7 space-y-5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
+          <div className="lg:col-span-6 sanctuary-surface rounded-3xl p-4 sm:p-7 space-y-4 sm:space-y-5">
             <div>
               <h2 className="font-companion-literary text-2xl font-semibold text-[#1E2B27] dark:text-[#F4EFE6]">
                 یک دلگرمیِ کوتاه برای همین لحظه
@@ -1287,8 +1199,12 @@ export function CompanionView({
             </button>
             {quota.enabled && (
               <p className="text-[11px] text-center text-[#6E7D79] dark:text-[#96A8A2] tabular-nums">
-                رایگان امروز: {toPersianDigits(quota.freeRemaining)} از {toPersianDigits(quota.freeLimit)}
-                {quota.extraCredits > 0 ? ` · اعتبار اضافه: ${toPersianDigits(quota.extraCredits)}` : ''}
+                {quota.activePlan !== 'none' && quota.planExpiresAt
+                  ? `${quota.planTitle || (quota.activePlan === 'yearly' ? 'اشتراک سالیانه' : 'اشتراک ماهانه')} فعال تا ${formatPersianDate(quota.planExpiresAt)}`
+                  : `رایگان امروز: ${toPersianDigits(quota.freeRemaining)} از ${toPersianDigits(quota.freeLimit)}`}
+                {quota.extraCredits > 0 && quota.activePlan === 'none'
+                  ? ` · اعتبار اضافه: ${toPersianDigits(quota.extraCredits)}`
+                  : ''}
                 {' · '}
                 <button
                   type="button"
@@ -1305,7 +1221,7 @@ export function CompanionView({
           </div>
 
           <div
-            className={`lg:col-span-6 rounded-3xl border ${ambianceTheme.border} ${ambianceTheme.chatBg} p-6 sm:p-7 min-h-[300px] flex flex-col justify-center`}
+            className={`lg:col-span-6 rounded-3xl border ${ambianceTheme.border} ${ambianceTheme.chatBg} p-4 sm:p-7 min-h-[220px] sm:min-h-[300px] flex flex-col justify-center`}
           >
             {tellMeResult ? (
               <div className="space-y-5">
@@ -1346,11 +1262,11 @@ export function CompanionView({
       {/* TAB 3: Respectful Conversations / Taarof */}
       {subTab === 'taarof' && (
         <div className="space-y-4">
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#EFE9DF] dark:bg-[#1B2522]">
+          <div className="flex sm:inline-flex items-center gap-1 p-1 rounded-xl bg-[#EFE9DF] dark:bg-[#1B2522] overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => setTaarofMode('analyzer')}
-              className={`min-h-[40px] px-4 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+              className={`min-h-[40px] px-3 sm:px-4 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 flex-1 sm:flex-initial ${
                 taarofMode === 'analyzer'
                   ? ambianceTheme.accentBtn
                   : 'text-[#52605C] dark:text-[#9EB0AA]'
@@ -1361,7 +1277,7 @@ export function CompanionView({
             <button
               type="button"
               onClick={() => setTaarofMode('family')}
-              className={`min-h-[40px] px-4 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+              className={`min-h-[40px] px-3 sm:px-4 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 flex-1 sm:flex-initial ${
                 taarofMode === 'family'
                   ? ambianceTheme.accentBtn
                   : 'text-[#52605C] dark:text-[#9EB0AA]'
@@ -1512,8 +1428,12 @@ export function CompanionView({
                 </button>
                 {quota.enabled && (
                   <p className="text-[11px] text-center text-[#6E7D79] dark:text-[#96A8A2] tabular-nums">
-                    رایگان امروز: {toPersianDigits(quota.freeRemaining)} از {toPersianDigits(quota.freeLimit)}
-                    {quota.extraCredits > 0 ? ` · اعتبار اضافه: ${toPersianDigits(quota.extraCredits)}` : ''}
+                    {quota.activePlan !== 'none' && quota.planExpiresAt
+                      ? `${quota.planTitle || (quota.activePlan === 'yearly' ? 'اشتراک سالیانه' : 'اشتراک ماهانه')} فعال تا ${formatPersianDate(quota.planExpiresAt)}`
+                      : `رایگان امروز: ${toPersianDigits(quota.freeRemaining)} از ${toPersianDigits(quota.freeLimit)}`}
+                    {quota.extraCredits > 0 && quota.activePlan === 'none'
+                      ? ` · اعتبار اضافه: ${toPersianDigits(quota.extraCredits)}`
+                      : ''}
                     {' · '}
                     <button
                       type="button"
@@ -1923,155 +1843,218 @@ export function CompanionView({
         </div>
       )}
 
-      {/* Quiet connected flow bar */}
-      <div className="pt-3 border-t border-[#E6DAC7]/80 dark:border-[#23332F] flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs font-medium text-[#6E7D79] dark:text-[#96A8A2]">
-          اگر دلت خواست، این بخش‌ها هم کنارت هستند:
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => onJump('calm', 'breath')}
-            className="min-h-[40px] px-4 inline-flex items-center gap-1.5 rounded-xl bg-[#E3F4F0] dark:bg-[#132924] text-xs font-semibold text-[#0F6B5C] dark:text-[#75C2B2] cursor-pointer"
-          >
-            <Wind className="h-3.5 w-3.5" />
-            <span>تمرین تنفس آرام</span>
-            <ArrowLeft className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => onJump('growth', 'mood')}
-            className="min-h-[40px] px-4 inline-flex items-center gap-1.5 rounded-xl bg-[#FBF2E1] dark:bg-[#2B2316] text-xs font-semibold text-[#9E6A1C] dark:text-[#E3BE7A] cursor-pointer"
-          >
-            <Heart className="h-3.5 w-3.5" />
-            <span>ثبت حال امروز</span>
-            <ArrowLeft className="h-3 w-3" />
-          </button>
-        </div>
-      </div>
+      <RelatedSectionsBar
+        sectionKey={
+          subTab === 'chat'
+            ? 'companion:chat'
+            : subTab === 'tellme'
+              ? 'companion:tellme'
+              : subTab === 'taarof'
+                ? 'companion:taarof'
+                : 'companion:settings'
+        }
+        onJump={onJump}
+      />
 
-      {/* Calm Daily Quota / Extra Credits Modal */}
-      {paywallOpen && (
-        <div
-          className="fixed inset-0 z-[65] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => setPaywallOpen(false)}
-        >
+      {/* Calm Daily Quota / Credit Packs / Monthly & Yearly Subscriptions Modal */}
+      {paywallOpen && (() => {
+        const monthlyInfo = resolvePlanDetails('monthly');
+        const yearlyInfo = resolvePlanDetails('yearly');
+        return (
           <div
-            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--surface)] border border-[var(--border)] p-5 sm:p-6 space-y-4"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[65] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+            onClick={() => setPaywallOpen(false)}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="space-y-1">
-                <h3 className="text-base font-bold text-[var(--ink)]">
-                  ادامه گفت‌وگو در بخش همراه
-                </h3>
-                <p className="text-xs text-[var(--ink-muted)] leading-relaxed tabular-nums">
-                  {quota.freeRemaining > 0
-                    ? `امروز هنوز ${toPersianDigits(quota.freeRemaining)} درخواست رایگان از ${toPersianDigits(quota.freeLimit)} درخواست دارید. در صورت تمایل می‌توانید اعتبار اضافه هم تهیه کنید.`
-                    : `سهمیه ${toPersianDigits(quota.freeLimit)} درخواست رایگان امروز به پایان رسیده است. فردا دوباره رایگان می‌شود، یا می‌توانید همین الان با درگاه آزمایشی ایرانی اعتبار اضافه بگیرید.`}
+            <div
+              className="w-full sm:max-w-lg max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-[var(--surface)] border border-[var(--border)] p-5 sm:p-6 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <h3 className="text-base font-bold text-[var(--ink)]">
+                    افزایش اعتبار و اشتراک همراه همدل
+                  </h3>
+                  <p className="text-xs text-[var(--ink-muted)] leading-relaxed tabular-nums">
+                    {quota.activePlan !== 'none' && quota.planExpiresAt
+                      ? `${quota.planTitle || 'اشتراک'} شما تا ${formatPersianDate(quota.planExpiresAt)} فعال است. می‌توانید تمدید یا ارتقا دهید.`
+                      : quota.freeRemaining > 0
+                        ? `امروز هنوز ${toPersianDigits(quota.freeRemaining)} درخواست رایگان از ${toPersianDigits(quota.freeLimit)} درخواست دارید. می‌توانید بسته دلخواه یا اشتراک ماهانه/سالیانه با تخفیف تهیه کنید.`
+                        : `سهمیه ${toPersianDigits(quota.freeLimit)} درخواست رایگان امروز تمام شده است. فردا دوباره شارژ می‌شود یا یکی از بسته‌های زیر را انتخاب کنید.`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPaywallOpen(false)}
+                  aria-label="بستن"
+                  className="h-9 w-9 shrink-0 rounded-xl bg-[#F2EBE0]/80 dark:bg-[#1B2925] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                {billingConfig.yearlyEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCreditCheckout('yearly')}
+                    className="w-full p-4 rounded-2xl border-2 border-[#14635C] dark:border-[#78C6B7] bg-[#E8F3F0] dark:bg-[#142622] text-right flex items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="text-sm font-bold text-[#14635C] dark:text-[#78C6B7]">
+                          {yearlyInfo.title}
+                        </p>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#0E1816]">
+                          به‌صرفه‌ترین
+                        </span>
+                        {yearlyInfo.discountPercent > 0 && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#9E473C] text-white tabular-nums">
+                            {toPersianDigits(yearlyInfo.discountPercent)}٪ تخفیف
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[#4C5852] dark:text-[#B4C3BD] tabular-nums">
+                        {yearlyInfo.unlimited
+                          ? 'دسترسی نامحدود به مدت ۳۶۵ روز'
+                          : `${toPersianDigits(yearlyInfo.credits)} درخواست به مدت ۳۶۵ روز`}
+                        {yearlyInfo.savings > 0
+                          ? ` · صرفه‌جویی ${formatToman(yearlyInfo.savings)}`
+                          : ''}
+                      </p>
+                    </div>
+                    <div className="text-left shrink-0 tabular-nums">
+                      {yearlyInfo.discountPercent > 0 && (
+                        <p className="text-[10.5px] line-through text-[#7A6F61] dark:text-[#8E9E98]">
+                          {formatToman(yearlyInfo.originalFee)}
+                        </p>
+                      )}
+                      <span className="text-sm font-bold text-[#14635C] dark:text-[#78C6B7] whitespace-nowrap">
+                        {formatToman(yearlyInfo.amountToman)}
+                      </span>
+                    </div>
+                  </button>
+                )}
+
+                {billingConfig.monthlyEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCreditCheckout('monthly')}
+                    className="w-full p-4 rounded-2xl border border-[#14635C]/45 dark:border-[#78C6B7]/45 bg-[#F2F7F5] dark:bg-[#172522] text-right flex items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="text-sm font-bold text-[var(--ink)]">{monthlyInfo.title}</p>
+                        {monthlyInfo.discountPercent > 0 && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#9A6B26] text-white tabular-nums">
+                            {toPersianDigits(monthlyInfo.discountPercent)}٪ تخفیف
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[var(--ink-muted)] tabular-nums">
+                        {monthlyInfo.unlimited
+                          ? 'دسترسی نامحدود به مدت ۳۰ روز'
+                          : `${toPersianDigits(monthlyInfo.credits)} درخواست به مدت ۳۰ روز`}
+                        {monthlyInfo.savings > 0
+                          ? ` · صرفه‌جویی ${formatToman(monthlyInfo.savings)}`
+                          : ''}
+                      </p>
+                    </div>
+                    <div className="text-left shrink-0 tabular-nums">
+                      {monthlyInfo.discountPercent > 0 && (
+                        <p className="text-[10.5px] line-through text-[#7A6F61] dark:text-[#8E9E98]">
+                          {formatToman(monthlyInfo.originalFee)}
+                        </p>
+                      )}
+                      <span className="text-sm font-bold text-[#14635C] dark:text-[#78C6B7] whitespace-nowrap">
+                        {formatToman(monthlyInfo.amountToman)}
+                      </span>
+                    </div>
+                  </button>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCreditCheckout('pack')}
+                    className="w-full p-3.5 rounded-2xl border border-[var(--border)] bg-[#FAF6F0] dark:bg-[#141D1B] hover:border-[#14635C]/50 text-right flex flex-col justify-between gap-2 cursor-pointer"
+                  >
+                    <div>
+                      <p className="text-xs font-bold text-[var(--ink)]">
+                        بسته {toPersianDigits(billingConfig.packCredits)} درخواست اضافه
+                      </p>
+                      <p className="text-[10.5px] text-[var(--ink-muted)] mt-0.5">بدون انقضا</p>
+                    </div>
+                    <span className="text-xs font-bold text-[#14635C] dark:text-[#78C6B7] tabular-nums">
+                      {formatToman(billingConfig.packFeeToman)}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCreditCheckout('single')}
+                    className="w-full p-3.5 rounded-2xl border border-[var(--border)] bg-[#FAF6F0] dark:bg-[#141D1B] hover:border-[#14635C]/50 text-right flex flex-col justify-between gap-2 cursor-pointer"
+                  >
+                    <div>
+                      <p className="text-xs font-bold text-[var(--ink)]">۱ درخواست اضافه</p>
+                      <p className="text-[10.5px] text-[var(--ink-muted)] mt-0.5">ادامه همین گفت‌وگو</p>
+                    </div>
+                    <span className="text-xs font-bold text-[#14635C] dark:text-[#78C6B7] tabular-nums">
+                      {formatToman(billingConfig.extraMessageFeeToman)}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-[#FBF2E1] dark:bg-[#2B2316] p-3 text-[11px] text-[#7A541B] dark:text-[#D5BC8C] flex items-start gap-2">
+                <CreditCard className="h-4 w-4 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">
+                  تمام قیمت‌ها و درصد تخفیف‌ها توسط مدیر در پنل مدیریتی قابل تغییر است و پرداخت از درگاه زرین‌پال انجام می‌شود.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setPaywallOpen(false)}
-                aria-label="بستن"
-                className="h-9 w-9 shrink-0 rounded-xl bg-[#F2EBE0]/80 dark:bg-[#1B2925] flex items-center justify-center cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2.5">
-              <button
-                type="button"
-                onClick={() => handleOpenCreditCheckout('single')}
-                className="w-full p-4 rounded-2xl border border-[var(--border)] bg-[#FAF6F0] dark:bg-[#141D1B] hover:border-[#14635C]/50 text-right flex items-center justify-between gap-3 cursor-pointer"
-              >
-                <div className="space-y-0.5">
-                  <p className="text-sm font-bold text-[var(--ink)]">۱ درخواست اضافه</p>
-                  <p className="text-[11px] text-[var(--ink-muted)]">
-                    مناسب برای ادامه همین گفت‌وگو · بدون انقضا
-                  </p>
-                </div>
-                <span className="text-sm font-bold text-[#14635C] dark:text-[#78C6B7] tabular-nums whitespace-nowrap">
-                  {formatToman(billingConfig.extraMessageFeeToman)}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleOpenCreditCheckout('pack')}
-                className="w-full p-4 rounded-2xl border-2 border-[#14635C]/50 dark:border-[#78C6B7]/50 bg-[#E9F2EE]/75 dark:bg-[#162623] text-right flex items-center justify-between gap-3 cursor-pointer"
-              >
-                <div className="space-y-0.5">
-                  <p className="text-sm font-bold text-[var(--ink)]">
-                    بسته {toPersianDigits(billingConfig.packCredits)} درخواست اضافه
-                  </p>
-                  <p className="text-[11px] text-[var(--ink-muted)]">
-                    به‌صرفه‌تر · تا پایان مصرف روی دستگاه می‌ماند
-                  </p>
-                </div>
-                <span className="text-sm font-bold text-[#14635C] dark:text-[#78C6B7] tabular-nums whitespace-nowrap">
-                  {formatToman(billingConfig.packFeeToman)}
-                </span>
-              </button>
-            </div>
-
-            <div className="rounded-xl bg-[#FBF2E1] dark:bg-[#2B2316] p-3 text-[11px] text-[#7A541B] dark:text-[#D5BC8C] flex items-start gap-2">
-              <CreditCard className="h-4 w-4 shrink-0 mt-0.5" />
-              <p className="leading-relaxed">
-                پرداخت مستقیماً از طریق درگاه رسمی زرین‌پال انجام می‌شود و نوشته شما محفوظ می‌ماند.
-              </p>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
-      {/* Direct Zarinpal Gateway for Companion Extra Credits */}
-      <IranianSandboxGateway
-        open={selectedCreditPlan !== null}
-        psychologistName="بخش همراه آرامش"
-        packageTitle={
-          selectedCreditPlan === 'pack'
-            ? `بسته ${toPersianDigits(billingConfig.packCredits)} درخواست اضافه`
-            : '۱ درخواست اضافه'
-        }
-        slot="اعتبار دائمی"
-        mode="بدون انقضا"
-        itemKind="companion"
-        amountToman={
-          selectedCreditPlan === 'pack'
-            ? billingConfig.packFeeToman
-            : billingConfig.extraMessageFeeToman
-        }
-        merchantSubtitle="آرامش · اعتبار بخش همراه"
-        detailRowLabel="نوع اعتبار"
-        returnButtonLabel="بازگشت به بخش همراه"
-        successTitle="اعتبار بخش همراه با موفقیت شارژ شد"
-        successDescription="پرداخت از زرین‌پال تأیید شد و درخواست‌های اضافه به حسابت افزوده گردید."
-        onBeforeRedirect={(authority, orderId) => {
-          if (!selectedCreditPlan) return;
-          const credits = selectedCreditPlan === 'pack' ? billingConfig.packCredits : 1;
-          savePendingZarinpalOrder({
-            authority,
-            orderId,
-            kind: 'companion',
-            amountToman:
-              selectedCreditPlan === 'pack'
-                ? billingConfig.packFeeToman
-                : billingConfig.extraMessageFeeToman,
-            companion: {
-              credits,
-              packageTitle:
-                selectedCreditPlan === 'pack'
-                  ? `بسته ${toPersianDigits(billingConfig.packCredits)} درخواست اضافه`
-                  : '۱ درخواست اضافه',
-            },
-          });
-        }}
-        onClose={() => setSelectedCreditPlan(null)}
-        onResult={handleCreditGatewayResult}
-      />
+      {/* Direct Zarinpal Gateway for Companion Credits & Subscriptions */}
+      {(() => {
+        const activePlanInfo = selectedCreditPlan
+          ? resolvePlanDetails(selectedCreditPlan)
+          : resolvePlanDetails('single');
+        return (
+          <IranianSandboxGateway
+            open={selectedCreditPlan !== null}
+            psychologistName="همراه همدل"
+            packageTitle={activePlanInfo.title}
+            slot={activePlanInfo.slot}
+            mode={activePlanInfo.mode}
+            itemKind="companion"
+            amountToman={activePlanInfo.amountToman}
+            merchantSubtitle="آرامش · اعتبار و اشتراک همراه همدل"
+            detailRowLabel="نوع بسته"
+            returnButtonLabel="بازگشت به همراه همدل"
+            successTitle="بسته همراه همدل با موفقیت فعال شد"
+            successDescription="پرداخت تأیید شد و دسترسی یا اعتبار بسته به حسابت افزوده گردید."
+            onBeforeRedirect={(authority, orderId) => {
+              if (!selectedCreditPlan) return;
+              savePendingZarinpalOrder({
+                authority,
+                orderId,
+                kind: 'companion',
+                amountToman: activePlanInfo.amountToman,
+                companion: {
+                  credits: activePlanInfo.credits,
+                  packageTitle: activePlanInfo.title,
+                  planId: selectedCreditPlan,
+                  unlimited: activePlanInfo.unlimited,
+                },
+              });
+            }}
+            onClose={() => setSelectedCreditPlan(null)}
+            onResult={handleCreditGatewayResult}
+          />
+        );
+      })()}
     </div>
   );
 }

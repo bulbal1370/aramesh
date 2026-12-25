@@ -74,7 +74,7 @@ export const LIFE_PATHS: LifePathMeta[] = [
       {title: 'تماس کوتاه روزانه', desc: 'حتی یک سلام و احوالپرسی دو دقیقه‌ای با فرزندان یا دوستان دل را گرم می‌کند.'},
       {title: 'آلبوم خاطرات صوتی', desc: 'می‌توانید بدون تایپ، خاطره‌ای را با صدای خودتان ضبط کنید و دوباره بشنوید.'},
     ],
-    quickAction: {label: 'تنظیم متن درشت و آلبوم صوتی', tab: 'culture', sub: 'special'},
+    quickAction: {label: 'آلبوم خاطرات صوتی و خانواده', tab: 'culture', sub: 'special'},
   },
   {
     id: 'work',

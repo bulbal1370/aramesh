@@ -32,6 +32,7 @@
     font-family: 'Vazirmatn', system-ui, -apple-system, sans-serif;
     scroll-behavior: smooth;
     -webkit-tap-highlight-color: transparent;
+    overflow-x: clip;
   }
 
   html.large-text {
@@ -39,9 +40,15 @@
   }
 
   body {
-    overflow-x: hidden;
+    overflow-x: clip;
     background-color: var(--canvas);
     color: var(--ink);
+    min-height: 100dvh;
+  }
+
+  #root {
+    overflow-x: clip;
+    min-height: 100dvh;
   }
 }
 
@@ -289,4 +296,66 @@ input[type='range'].sokoon-slider::-moz-range-thumb {
   border: 3px solid var(--surface);
   box-shadow: 0 2px 6px rgba(20, 83, 74, 0.28);
   cursor: pointer;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #1e1b16 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .no-print,
+  header,
+  nav,
+  footer,
+  aside {
+    display: none !important;
+  }
+
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+
+  #aramesh-monthly-report {
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #1e1b16 !important;
+  }
+
+  .report-page-sheet {
+    display: block !important;
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .report-page-sheet:last-of-type {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  .report-keep-together {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
 }

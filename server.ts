@@ -171,7 +171,7 @@ function noteUpstreamError(err: unknown): void {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({limit: '2mb'}));
+  app.use(express.json({limit: '5mb'}));
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -187,6 +187,116 @@ async function startServer() {
       customBaseUrlEnabled: Boolean(VALID_BASE_URL),
       eitaaTokenConfigured: Boolean(EITAA_BOT_TOKEN),
     });
+  });
+
+  // --- Server-Side User Vault Persistence (when user selects "ذخیره در سامانه") ---
+  const VAULT_DIR = path.resolve(__dirname, 'data', 'user_vaults');
+  const VAULT_KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
+
+  function resolveVaultFile(rawKey: string): string | null {
+    const clean = (rawKey || '').trim();
+    if (!VAULT_KEY_RE.test(clean)) return null;
+    const hash = crypto.createHash('sha256').update(clean).digest('hex');
+    return path.join(VAULT_DIR, `${hash}.json`);
+  }
+
+  function ensureVaultDir() {
+    if (!fs.existsSync(VAULT_DIR)) {
+      fs.mkdirSync(VAULT_DIR, {recursive: true});
+    }
+  }
+
+  app.get('/api/user-vault/:key/status', (req: Request, res: Response) => {
+    const filePath = resolveVaultFile(req.params.key || '');
+    if (!filePath) {
+      res.status(400).json({ok: false, exists: false, error: 'کد همگام‌سازی معتبر نیست.'});
+      return;
+    }
+    try {
+      if (!fs.existsSync(filePath)) {
+        res.json({ok: true, exists: false});
+        return;
+      }
+      const stat = fs.statSync(filePath);
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {updatedAt?: string};
+      res.json({
+        ok: true,
+        exists: true,
+        updatedAt: raw.updatedAt || stat.mtime.toISOString(),
+        sizeBytes: stat.size,
+      });
+    } catch {
+      res.status(500).json({ok: false, exists: false});
+    }
+  });
+
+  app.get('/api/user-vault/:key', (req: Request, res: Response) => {
+    const filePath = resolveVaultFile(req.params.key || '');
+    if (!filePath) {
+      res.status(400).json({ok: false, error: 'کد همگام‌سازی معتبر نیست.'});
+      return;
+    }
+    try {
+      if (!fs.existsSync(filePath)) {
+        res.status(404).json({ok: false, error: 'هنوز داده‌ای با این کد در سامانه ذخیره نشده است.'});
+        return;
+      }
+      const payload = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
+        state?: unknown;
+        updatedAt?: string;
+      };
+      if (!payload || typeof payload !== 'object' || !payload.state) {
+        res.status(404).json({ok: false, error: 'نسخه ذخیره‌شده معتبر نیست.'});
+        return;
+      }
+      res.json({ok: true, state: payload.state, updatedAt: payload.updatedAt});
+    } catch {
+      res.status(500).json({ok: false, error: 'خطا در خواندن اطلاعات از سامانه.'});
+    }
+  });
+
+  app.put('/api/user-vault/:key', (req: Request, res: Response) => {
+    const filePath = resolveVaultFile(req.params.key || '');
+    if (!filePath) {
+      res.status(400).json({ok: false, error: 'کد همگام‌سازی باید بین ۸ تا ۶۴ حرف/عدد باشد.'});
+      return;
+    }
+    const incomingState = req.body?.state;
+    if (!incomingState || typeof incomingState !== 'object' || Array.isArray(incomingState)) {
+      res.status(400).json({ok: false, error: 'ساختار اطلاعات برای ذخیره معتبر نیست.'});
+      return;
+    }
+    try {
+      ensureVaultDir();
+      const updatedAt = new Date().toISOString();
+      const serialized = JSON.stringify({updatedAt, state: incomingState});
+      const tmpPath = `${filePath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+      fs.writeFileSync(tmpPath, serialized, 'utf8');
+      fs.renameSync(tmpPath, filePath);
+      res.json({
+        ok: true,
+        updatedAt,
+        sizeBytes: Buffer.byteLength(serialized, 'utf8'),
+      });
+    } catch {
+      res.status(500).json({ok: false, error: 'خطا در ذخیره اطلاعات روی سامانه.'});
+    }
+  });
+
+  app.delete('/api/user-vault/:key', (req: Request, res: Response) => {
+    const filePath = resolveVaultFile(req.params.key || '');
+    if (!filePath) {
+      res.status(400).json({ok: false, error: 'کد همگام‌سازی معتبر نیست.'});
+      return;
+    }
+    try {
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+      res.json({ok: true});
+    } catch {
+      res.status(500).json({ok: false, error: 'خطا در حذف نسخه ذخیره‌شده.'});
+    }
   });
 
   // Eitaa Mini App: HMAC-SHA256 validation per AuthorizationViaHash docs

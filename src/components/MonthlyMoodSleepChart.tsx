@@ -10,21 +10,14 @@ import {
   YAxis,
 } from 'recharts';
 import {toPersianDigits} from '../lib/storage';
-import type {MoodEntry, MoodId, SleepEntry} from '../types';
+import {getMoodScore} from '../lib/moodStore';
+import type {MoodEntry, SleepEntry} from '../types';
 
 interface MonthlyMoodSleepChartProps {
   moods: MoodEntry[];
   sleep: SleepEntry[];
   isDark: boolean;
 }
-
-const MOOD_SCORES: Record<MoodId, number> = {
-  grateful: 5,
-  calm: 4,
-  tired: 3,
-  numb: 2,
-  anxious: 1,
-};
 
 interface MonthlyDatum {
   dateKey: string;
@@ -80,7 +73,7 @@ export function MonthlyMoodSleepChart({
     const avgMood =
       dayMoods.length > 0
         ? Math.round(
-            (dayMoods.reduce((sum, m) => sum + (MOOD_SCORES[m.mood] ?? 3), 0) /
+            (dayMoods.reduce((sum, m) => sum + getMoodScore(m.mood), 0) /
               dayMoods.length) *
               10,
           ) / 10

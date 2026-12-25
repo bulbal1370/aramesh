@@ -1,10 +1,11 @@
 import {
   ArrowLeft,
+  BarChart3,
   BookOpen,
   Compass,
-  Flower2,
+  FlaskConical,
   MessageCircleHeart,
-  Users,
+  Stethoscope,
   Wind,
 } from 'lucide-react';
 import type {NavTab} from '../types';
@@ -13,7 +14,7 @@ interface AppDirectoryGridProps {
   showCulture: boolean;
   showExperts: boolean;
   showStories: boolean;
-  onJump: (tab: NavTab, subTab?: string) => void;
+  onJump: (tab: NavTab, subTab?: string, preset?: string) => void;
 }
 
 interface DirGroup {
@@ -25,7 +26,7 @@ interface DirGroup {
   iconTone: string;
   primaryTab: NavTab;
   primarySub?: string;
-  links: Array<{label: string; tab: NavTab; sub?: string}>;
+  links: Array<{label: string; tab: NavTab; sub?: string; preset?: string}>;
 }
 
 export function AppDirectoryGrid({
@@ -37,108 +38,106 @@ export function AppDirectoryGrid({
   const groups: DirGroup[] = [
     {
       id: 'calm',
-      title: 'آرامش و بازی‌ها',
-      slogan: 'برای وقتی استرس داری یا می‌خواهی نفسی تازه کنی',
+      title: 'آرامش و ریتم بدن',
+      slogan: 'تنفس، صدای طبیعت، بازی‌های آرام و داستان شب',
       icon: Wind,
       tint: 'hover:border-[#14635C]/50',
       iconTone: 'bg-[#E2F1EE] dark:bg-[#1B332E] text-[#14635C] dark:text-[#78C6B7]',
       primaryTab: 'calm',
       primarySub: 'breath',
       links: [
-        {label: 'تنفس و تایمر صوتی', tab: 'calm', sub: 'breath'},
+        {label: 'تنفس باکس (مربعی)', tab: 'calm', sub: 'breath', preset: 'box-4444'},
+        {label: 'صدای طبیعت', tab: 'calm', sub: 'sound'},
         {label: '۵ بازی آرامش ایرانی', tab: 'calm', sub: 'focus'},
-        {label: 'صدای طبیعت و سماور', tab: 'calm', sub: 'sound'},
-        {label: 'روش‌های آرام شدن و بدن', tab: 'calm', sub: 'coping'},
-        ...(showStories ? [{label: 'داستان‌های خواب', tab: 'calm' as NavTab, sub: 'stories'}] : []),
+        {label: 'روش‌های آرام شدن بدن', tab: 'calm', sub: 'coping'},
+        ...(showStories ? [{label: 'داستان‌های شب', tab: 'calm' as NavTab, sub: 'stories'}] : []),
       ],
     },
     {
       id: 'companion',
-      title: 'همراه همدل و گفتگو',
-      slogan: 'شنیده شدن بدون قضاوت و جواب‌های محترمانه آماده',
+      title: 'همراه همدل',
+      slogan: 'شنیده شدن بدون قضاوت و تمرین مرزبندی سالم',
       icon: MessageCircleHeart,
       tint: 'hover:border-[#2E5C8A]/50',
       iconTone: 'bg-[#E8F1FA] dark:bg-[#1A2838] text-[#2E5C8A] dark:text-[#98C2EB]',
       primaryTab: 'companion',
       primarySub: 'chat',
       links: [
-        {label: 'درددل و حالت شبانه', tab: 'companion', sub: 'chat'},
+        {label: 'گفتگو با همراه', tab: 'companion', sub: 'chat'},
         {label: 'الان چیکار کنم؟', tab: 'companion', sub: 'tellme'},
         {label: 'تعارف‌سنج و مرزها', tab: 'companion', sub: 'taarof'},
+        {label: 'ظاهر صفحه همراه', tab: 'companion', sub: 'settings'},
       ],
     },
     {
-      id: 'mood-journal',
-      title: 'حال، خواب و نوشتن',
-      slogan: 'خلق‌وخو، خواب، نگرانی و فشار مالی را مرتب کن',
+      id: 'mood-report',
+      title: 'حال، خواب و گزارش PDF',
+      slogan: 'پایش علمی روند خلق‌و‌خو و کیفیت استراحت',
+      icon: BarChart3,
+      tint: 'hover:border-[#14635C]/50',
+      iconTone: 'bg-[#E2F1EE] dark:bg-[#1B332E] text-[#14534A] dark:text-[#78C6B7]',
+      primaryTab: 'growth',
+      primarySub: 'mood',
+      links: [
+        {label: 'نمودار حال روزانه', tab: 'growth', sub: 'mood'},
+        {label: 'نمودار کیفیت خواب', tab: 'growth', sub: 'sleep'},
+        {label: 'گزارش ماهانه PDF', tab: 'growth', sub: 'report'},
+      ],
+    },
+    {
+      id: 'writing-mind',
+      title: 'نوشتن و ذهن‌آگاهی',
+      slogan: 'دفترچه، شکرگزاری، صندوقچه نگرانی و فکرسنج',
       icon: BookOpen,
       tint: 'hover:border-[#B27122]/50',
       iconTone: 'bg-[#FBF2E1] dark:bg-[#2B2316] text-[#9E6A1C] dark:text-[#E3BE7A]',
       primaryTab: 'growth',
-      primarySub: 'mood',
+      primarySub: 'journal',
       links: [
-        {label: 'دماسنج حال و خواب', tab: 'growth', sub: 'mood'},
+        {label: 'دفترچه یادداشت', tab: 'growth', sub: 'journal'},
         {label: 'شکرگزاری روزانه', tab: 'growth', sub: 'gratitude'},
-        {label: 'یادداشت روزانه', tab: 'growth', sub: 'journal'},
+        {label: 'نامه به آینده', tab: 'growth', sub: 'letters'},
+        {label: 'صندوقچه نگرانی', tab: 'growth', sub: 'worry'},
         {label: 'فکرسنج (CBT)', tab: 'growth', sub: 'cbt'},
-        {label: 'صندوقچه نگرانی و مالی', tab: 'growth', sub: 'worry'},
       ],
     },
     {
-      id: 'growth-garden',
-      title: 'آزمون، مهارت و باغچه',
-      slogan: 'خودت را بهتر بشناس و با قدم‌های کوتاه رشد کن',
-      icon: Flower2,
-      tint: 'hover:border-[#14635C]/50',
-      iconTone: 'bg-[#E2F1EE] dark:bg-[#1B332E] text-[#14635C] dark:text-[#78C6B7]',
+      id: 'tests-experts',
+      title: showExperts ? 'آزمون‌ها، برنامه و مشاوران' : 'آزمون‌ها و برنامه‌ها',
+      slogan: 'شناخت دقیق‌تر خودت و دریافت همراهی تخصصی',
+      icon: showExperts ? Stethoscope : FlaskConical,
+      tint: 'hover:border-[#9E6A1C]/50',
+      iconTone: 'bg-[#FBF2E1] dark:bg-[#2B2316] text-[#9E6A1C] dark:text-[#E3BE7A]',
       primaryTab: 'growth',
       primarySub: 'tests',
       links: [
-        {label: 'تست اضطراب و خودشناسی', tab: 'growth', sub: 'tests'},
-        {label: 'برنامه ۷ روزه و دوره‌ها', tab: 'growth', sub: 'plans'},
-        {label: 'باشگاه مهارت و سوگ', tab: 'growth', sub: 'skills'},
-        {label: 'باغچه، نامه تخلیه و آینده', tab: 'growth', sub: 'garden'},
+        {label: 'آزمون‌های روان‌شناسی', tab: 'growth', sub: 'tests'},
+        {label: 'برنامه ۷ روزه', tab: 'growth', sub: 'plans'},
+        {label: 'باشگاه مهارت', tab: 'growth', sub: 'skills'},
+        ...(showExperts ? [{label: 'مشاوران و رزرو', tab: 'growth' as NavTab, sub: 'experts'}] : []),
+        {label: 'راهنمای روابط', tab: 'growth', sub: 'guides'},
       ],
     },
-    ...(showExperts
-      ? [
-          {
-            id: 'experts',
-            title: 'روان‌شناسان (مشاوره تخصصی)',
-            slogan: 'رزومه، امتیاز، نظرات و رزرو جلسه غیررایگان',
-            icon: Users,
-            tint: 'hover:border-[#9E6A1C]/50',
-            iconTone: 'bg-[#FBF2E1] dark:bg-[#2B2316] text-[#9E6A1C] dark:text-[#E3BE7A]',
-            primaryTab: 'growth' as NavTab,
-            primarySub: 'experts',
-            links: [
-              {label: 'رزومه و رزرو مشاور', tab: 'growth' as NavTab, sub: 'experts'},
-              {label: 'نکات روابط و سؤال‌ها', tab: 'growth' as NavTab, sub: 'experts'},
-            ],
-          },
-        ]
-      : []),
     {
       id: 'culture-manage',
-      title: 'فرهنگ، خانواده و تنظیمات',
-      slogan: 'آیین‌های ایرانی، پیام‌ها، امنیت و حالت آفلاین',
+      title: 'الهام، معنویت و تنظیمات',
+      slogan: 'استخاره، فال حافظ، یادآورها و امنیت داده‌ها',
       icon: Compass,
       tint: 'hover:border-[#8E445A]/50',
       iconTone: 'bg-[#F9EBF0] dark:bg-[#2B1D23] text-[#8E445A] dark:text-[#E29EB2]',
       primaryTab: showCulture ? 'culture' : 'manage',
-      primarySub: showCulture ? 'hafez' : 'modules',
+      primarySub: showCulture ? 'estekhareh' : 'reminders',
       links: [
         ...(showCulture
           ? [
-              {label: 'فال حافظ', tab: 'culture' as NavTab, sub: 'hafez'},
               {label: 'استخاره با قرآن', tab: 'culture' as NavTab, sub: 'estekhareh'},
-              {label: 'جملات مثبت و نکات', tab: 'culture' as NavTab, sub: 'affirmations'},
-              {label: 'سالمندان، کنکور و خانواده', tab: 'culture' as NavTab, sub: 'special'},
-              {label: 'پیام‌های آرامش', tab: 'culture' as NavTab, sub: 'messages'},
+              {label: 'فال حافظ', tab: 'culture' as NavTab, sub: 'hafez'},
+              {label: 'جملات مثبت', tab: 'culture' as NavTab, sub: 'affirmations'},
+              {label: 'خانواده و خاطره', tab: 'culture' as NavTab, sub: 'special'},
             ]
           : []),
-        {label: 'ایتا، سنسورها و اثر انگشت', tab: 'manage', sub: 'eitaa'},
-        {label: 'قفل، بکاپ و تنظیمات', tab: 'manage', sub: 'modules'},
+        {label: 'یادآورهای روزانه', tab: 'manage', sub: 'reminders'},
+        {label: 'متن درشت و امنیت', tab: 'manage', sub: 'modules'},
       ],
     },
   ];
@@ -148,10 +147,10 @@ export function AppDirectoryGrid({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-1">
         <div>
           <h2 className="text-lg sm:text-xl font-bold text-[var(--ink)]">
-            همه‌ی بخش‌های آرامش در یک نگاه
+            همه‌ی بخش‌های آرامش در ۶ دسته‌ی روشن
           </h2>
           <p className="text-xs sm:text-sm text-[var(--ink-secondary)] mt-0.5">
-            هر چه لازم داری در ۶ دسته‌ی روشن مرتب شده — مستقیم روی بخش مورد نظرت بزن.
+            هر موضوع در جای خودش قرار گرفته تا بدون سردرگمی به بخش مورد نظرت برسی.
           </p>
         </div>
       </div>
@@ -193,7 +192,7 @@ export function AppDirectoryGrid({
                     <button
                       key={`${g.id}_${lk.label}`}
                       type="button"
-                      onClick={() => onJump(lk.tab, lk.sub)}
+                      onClick={() => onJump(lk.tab, lk.sub, lk.preset)}
                       className="min-h-[34px] px-2.5 rounded-lg bg-[#F2EBE0]/75 dark:bg-[#202D2A] text-[11px] font-semibold text-[var(--ink-secondary)] hover:text-[#14635C] dark:hover:text-[#78C6B7] hover:bg-[#E2F1EE] dark:hover:bg-[#1B332E] cursor-pointer transition-colors whitespace-nowrap"
                     >
                       {lk.label}

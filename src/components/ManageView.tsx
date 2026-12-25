@@ -14,17 +14,23 @@ import {
   Smartphone,
   Trash2,
   Upload,
+  UserRound,
 } from 'lucide-react';
 import {downloadJsonFile, toPersianDigits} from '../lib/storage';
+import {AdminAuthGate} from './AdminAuthGate';
 import {AdminDashboardPanel} from './AdminDashboardPanel';
 import {EitaaHubPanel} from './EitaaHubPanel';
+import {GratitudeReminderCard} from './GratitudeReminderCard';
 import {PWAInstallButton} from './OfflineBannerAndInstall';
+import {RelatedSectionsBar} from './RelatedSectionsBar';
+import {UserProfileSettingsPanel} from './UserProfileSettingsPanel';
 import type {
   AppSettings,
   AppState,
   BookingRequest,
   CompanionPersona,
   ModuleVisibility,
+  NavTab,
 } from '../types';
 
 interface ManageViewProps {
@@ -45,6 +51,10 @@ interface ManageViewProps {
   onClearSection: (section: 'chat' | 'moods' | 'diary' | 'all') => void;
   onImportState: (imported: AppState) => void;
   onLockNow: () => void;
+  onPreviewGratitudeReminder: () => void;
+  onJump: (tab: NavTab, subTab?: string, preset?: string) => void;
+  syncStatus?: 'idle' | 'saving' | 'saved' | 'error';
+  onSyncStatusChange?: (status: 'idle' | 'saving' | 'saved' | 'error') => void;
 }
 
 function ToggleRow({
@@ -101,11 +111,15 @@ export function ManageView({
   onClearSection,
   onImportState,
   onLockNow,
+  onPreviewGratitudeReminder,
+  onJump,
+  syncStatus = 'idle',
+  onSyncStatusChange = () => {},
 }: ManageViewProps) {
-  const validTabs = ['admin', 'modules', 'eitaa', 'ai', 'content', 'data'] as const;
+  const validTabs = ['profile', 'admin', 'reminders', 'modules', 'ai', 'eitaa', 'content', 'data'] as const;
   type TabId = (typeof validTabs)[number];
   const [subTab, setSubTab] = useState<TabId>(
-    validTabs.includes(initialSubTab as TabId) ? (initialSubTab as TabId) : 'admin',
+    validTabs.includes(initialSubTab as TabId) ? (initialSubTab as TabId) : 'profile',
   );
 
   const [newFamName, setNewFamName] = useState('');
@@ -179,79 +193,118 @@ export function ManageView({
   };
 
   const moduleList: Array<{key: keyof ModuleVisibility; title: string; desc: string}> = [
-    {key: 'culture', title: 'بخش فرهنگ و حال خوب', desc: 'فال حافظ، جملات مثبت و حالت‌های ویژه'},
-    {key: 'stories', title: 'داستان‌های خواب', desc: 'نمایش در بخش آرامش'},
-    {key: 'experts', title: 'بخش مشاوران و روابط', desc: 'نمایش در بخش رشد و آگاهی'},
+    {key: 'culture', title: 'بخش نوای دل', desc: 'استخاره، فال حافظ، جملات مثبت و خاطرات صوتی'},
+    {key: 'stories', title: 'داستان‌های شب', desc: 'نمایش در بخش آرامش'},
+    {key: 'experts', title: 'بخش مشاوره و روابط', desc: 'نمایش در بخش خودشناسی'},
     {key: 'family', title: 'حال اعضای خانواده', desc: 'پیگیری آرام حال نزدیکان'},
     {key: 'konkoor', title: 'برنامه ویژه کنکور و والدین', desc: 'نمایش مسیر امتحان و نکات والدین'},
-    {key: 'medicationReminder', title: 'یادآور دارو / عادت', desc: 'ردیف روزانه در صفحه امروز'},
+    {key: 'medicationReminder', title: 'یادآور دارو / عادت', desc: 'ردیف روزانه در بخش حالِ من'},
   ];
 
-  const manageTabs: Array<{id: TabId; label: string; desc: string; icon: typeof Settings}> = [
-    {id: 'admin', label: 'داشبورد و ادمین', desc: 'نمودار، مشاوران و تراکنش', icon: BarChart3},
-    {id: 'modules', label: 'ظاهر و امنیت', desc: 'قفل، آفلاین و بخش‌ها', icon: SlidersHorizontal},
-    {id: 'eitaa', label: 'ایتا و دستگاه', desc: 'دکمه، سنسور و اثر انگشت', icon: Smartphone},
-    {id: 'ai', label: 'هوش مصنوعی و یادآور', desc: 'وضعیت اتصال و لحن', icon: Cpu},
-    {id: 'content', label: 'محتوای شخصی', desc: 'خانواده، کارت و رزرو', icon: FolderHeart},
+  const userTabs: Array<{id: TabId; label: string; desc: string; icon: typeof Settings}> = [
+    {id: 'profile', label: 'پروفایل و تنظیمات', desc: 'حساب، محل ذخیره و تنظیمات', icon: UserRound},
+    {id: 'reminders', label: 'یادآورها', desc: 'شکرگزاری، صبح، دارو', icon: Bell},
+    {id: 'modules', label: 'ظاهر و امنیت', desc: 'قفل، متن و بخش‌ها', icon: SlidersHorizontal},
+    {id: 'ai', label: 'هوش مصنوعی', desc: 'اتصال و حافظه همراه', icon: Cpu},
+    {id: 'eitaa', label: 'ایتا و دستگاه', desc: 'سنسور و اثر انگشت', icon: Smartphone},
+    {id: 'content', label: 'محتوای شخصی', desc: 'خانواده و رزروها', icon: FolderHeart},
     {id: 'data', label: 'داده‌ها و بکاپ', desc: 'دانلود و پاک‌سازی', icon: Database},
   ];
+  const isAdminDashboard = subTab === 'admin';
 
   return (
-    <div className="space-y-6 animate-enter">
-      {/* Cohesive Neutral-Teal Category Header */}
-      <div className="rounded-3xl bg-[#EBF0EC] dark:bg-[#192421] border border-[#D4DFD8] dark:border-[#2A3B36] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center gap-4">
-        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#14534A] dark:bg-[#75C2B2] text-white dark:text-[#0C1311]">
-          <Settings className="h-6 w-6" />
-        </span>
+    <div className="space-y-5 animate-enter">
+      {/* Dual Dashboard Switcher: User Dashboard vs Admin Dashboard */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-1">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-[#17211F] dark:text-[#EEF2F0]">
-            تنظیمات و مدیریت
+          <h1 className="text-lg sm:text-2xl font-bold text-[#221F1A] dark:text-[#F4EFE6]">
+            {isAdminDashboard
+              ? 'داشبورد ادمین'
+              : subTab === 'profile'
+                ? 'داشبورد کاربر · پروفایل و تنظیمات'
+                : subTab === 'reminders'
+                  ? 'داشبورد کاربر · یادآورها'
+                  : subTab === 'modules'
+                    ? 'داشبورد کاربر · ظاهر و امنیت'
+                    : subTab === 'ai'
+                      ? 'داشبورد کاربر · هوش مصنوعی'
+                      : subTab === 'eitaa'
+                        ? 'داشبورد کاربر · ایتا و دستگاه'
+                        : subTab === 'content'
+                          ? 'داشبورد کاربر · محتوای شخصی'
+                          : 'داشبورد کاربر · داده‌ها و پشتیبان‌گیری'}
           </h1>
-          <p className="text-sm text-[#52605C] dark:text-[#A4B5B0] mt-0.5 leading-relaxed">
-            داشبورد آمار کل برنامه، مدیریت مشاوران، تراکنش‌های آزمایشی و همه تنظیمات آرامش یکجا در اختیار توست.
+          <p className="hidden sm:block text-xs text-[#7A6F61] dark:text-[#8B9992] mt-1 leading-relaxed">
+            {isAdminDashboard
+              ? 'ورود امن مدیر، مدیریت کاربران و تعیین نقش ادمین، مشاوران و تعرفه‌ها.'
+              : 'مشخصات حساب، محل ذخیره اطلاعات (مرورگر یا سامانه)، قفل امنیتی، یادآورها و همه‌ی تنظیمات شخصی.'}
           </p>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="انتخاب داشبورد"
+          className="inline-flex items-center gap-1 p-1 rounded-2xl bg-[#EFE8DC] dark:bg-[#1B2624] shrink-0 self-start sm:self-auto"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!isAdminDashboard}
+            onClick={() => setSubTab('profile')}
+            className={`min-h-[42px] px-3.5 sm:px-4 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              !isAdminDashboard
+                ? 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716]'
+                : 'text-[#5C5347] dark:text-[#A4B3AE]'
+            }`}
+          >
+            <UserRound className="h-4 w-4" />
+            <span>داشبورد کاربر</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isAdminDashboard}
+            onClick={() => setSubTab('admin')}
+            className={`min-h-[42px] px-3.5 sm:px-4 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              isAdminDashboard
+                ? 'bg-[#9A6B26] dark:bg-[#E3BE7A] text-white dark:text-[#101716]'
+                : 'text-[#5C5347] dark:text-[#A4B3AE]'
+            }`}
+          >
+            <ShieldCheck className="h-4 w-4" />
+            <span>داشبورد ادمین</span>
+          </button>
         </div>
       </div>
 
-      {/* Obvious Icon-Labeled Sub-Navigation Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-        {manageTabs.map((t) => {
-          const Icon = t.icon;
-          const active = subTab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id)}
-              className={`text-right p-3.5 sm:p-4 rounded-2xl border transition-all cursor-pointer flex items-center gap-3 ${
-                active
-                  ? 'bg-[#14534A] dark:bg-[#75C2B2] border-transparent text-white dark:text-[#0C1311] shadow-sm'
-                  : 'sanctuary-surface text-[#17211F] dark:text-[#EEF2F0] hover:border-[#14534A]/45'
-              }`}
-            >
-              <span
-                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+      {/* User Dashboard sub-navigation (hidden inside Admin Dashboard) */}
+      {!isAdminDashboard && (
+        <nav
+          aria-label="بخش‌های داشبورد کاربر"
+          className="flex items-center gap-1 p-1 rounded-2xl bg-[#F2EBE0] dark:bg-[#1C2825] overflow-x-auto no-scrollbar"
+        >
+          {userTabs.map((t) => {
+            const Icon = t.icon;
+            const active = subTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSubTab(t.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`min-h-[42px] px-3 sm:px-3.5 rounded-xl text-xs sm:text-[13px] font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 flex-1 ${
                   active
-                    ? 'bg-white/20 dark:bg-black/15'
-                    : 'bg-[#EBF0EC] dark:bg-[#1B2925] text-[#14534A] dark:text-[#75C2B2]'
+                    ? 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716]'
+                    : 'text-[#5C5347] dark:text-[#A4B3AE] hover:text-[#221F1A] dark:hover:text-[#F4EFE6]'
                 }`}
               >
-                <Icon className="h-5 w-5" />
-              </span>
-              <span className="min-w-0">
-                <span className="block text-sm font-bold leading-tight">{t.label}</span>
-                <span
-                  className={`block text-[11px] mt-0.5 truncate ${
-                    active ? 'text-white/85 dark:text-[#0C1311]/75' : 'text-[#6E7D79] dark:text-[#849690]'
-                  }`}
-                >
-                  {t.desc}
-                </span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       {statusNotice && (
         <div className="rounded-2xl bg-[#E3EFEB] dark:bg-[#19302B] text-[#14534A] dark:text-[#75C2B2] px-4 py-3 text-sm font-medium">
@@ -259,12 +312,31 @@ export function ManageView({
         </div>
       )}
 
-      {subTab === 'admin' && (
-        <AdminDashboardPanel
+      {subTab === 'profile' && (
+        <UserProfileSettingsPanel
           state={state}
-          onUpdateBookingStatus={onUpdateBookingStatus}
+          syncStatus={syncStatus}
+          onUpdateSettings={onUpdateSettings}
+          onToggleModule={onToggleModule}
+          onImportState={onImportState}
+          onExportJson={handleExport}
+          onClearSection={onClearSection}
+          onLockNow={onLockNow}
+          onPreviewGratitudeReminder={onPreviewGratitudeReminder}
           onShowToast={showToast}
+          onSyncStatusChange={onSyncStatusChange}
+          onOpenAdminDashboard={() => setSubTab('admin')}
         />
+      )}
+
+      {subTab === 'admin' && (
+        <AdminAuthGate onBackToProfile={() => setSubTab('profile')}>
+          <AdminDashboardPanel
+            state={state}
+            onUpdateBookingStatus={onUpdateBookingStatus}
+            onShowToast={showToast}
+          />
+        </AdminAuthGate>
       )}
 
       {subTab === 'eitaa' && (
@@ -284,8 +356,8 @@ export function ManageView({
               }
             />
             <ToggleRow
-              title="اندازه نوشته‌های درشت"
-              description="خوانایی راحت‌تر در کل اپلیکیشن"
+              title="حالت خوانایی آسان و متن درشت (سالمندان)"
+              description="اندازه نوشته‌های کل اپلیکیشن را بزرگ‌تر و خواناتر می‌کند تا چشم کمتر خسته شود"
               checked={state.settings.largeText}
               onChange={() => onUpdateSettings({largeText: !state.settings.largeText})}
             />
@@ -468,7 +540,7 @@ export function ManageView({
                 جملات مثبت شخصی ({toPersianDigits(state.customAffirmations.length)})
               </h2>
               {state.customAffirmations.length === 0 ? (
-                <p className="text-xs text-[#6E7D79]">از بخش «فرهنگ ← جملات و نکات» جمله اضافه کنید.</p>
+                <p className="text-xs text-[#6E7D79]">از بخش «الهام ← جملات و نکات» جمله اضافه کنید.</p>
               ) : (
                 state.customAffirmations.map((a) => (
                   <div key={a.id} className="flex items-center justify-between gap-2 p-3 rounded-xl bg-[#F4F6F4] dark:bg-[#1B2925] text-xs">
@@ -512,9 +584,9 @@ export function ManageView({
       )}
 
       {subTab === 'ai' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <div className="grid grid-cols-1 gap-5 items-start max-w-2xl">
           {/* Server-side AI Endpoint Configuration Status (no API key UI in browser) */}
-          <div className="lg:col-span-6 sanctuary-surface rounded-3xl p-6 space-y-4">
+          <div className="sanctuary-surface rounded-3xl p-6 space-y-4">
             <div className="flex items-center gap-2.5">
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#E8F1FA] dark:bg-[#1A2838] text-[#2E5C8A] dark:text-[#82B4E5]">
                 <Cpu className="h-5 w-5" />
@@ -597,12 +669,27 @@ export function ManageView({
               </div>
             </div>
           </div>
+        </div>
+      )}
 
-          {/* Reminders */}
+      {/* DEDICATED REMINDERS TAB (strictly separated from AI settings) */}
+      {subTab === 'reminders' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Smart Daily Gratitude Reminder */}
+          <div className="lg:col-span-6">
+            <GratitudeReminderCard
+              settings={state.settings}
+              gratitudeEntries={state.gratitude}
+              onUpdateSettings={onUpdateSettings}
+              onTestInAppBanner={onPreviewGratitudeReminder}
+            />
+          </div>
+
+          {/* Other Independent Daily Reminders */}
           <div className="lg:col-span-6 sanctuary-surface rounded-3xl p-6 space-y-4">
             <div className="flex items-center gap-2">
               <Bell className="h-4 w-4 text-[#9E6A1C] dark:text-[#E3BE7A]" />
-              <h2 className="text-base font-bold">مدیریت یادآورهای روزانه</h2>
+              <h2 className="text-base font-bold">سایر یادآورهای روزانه</h2>
             </div>
 
             <div className="space-y-2 pb-3 border-b border-[#DFE6E1] dark:border-[#23332F]">
@@ -807,6 +894,29 @@ export function ManageView({
           </div>
         </div>
       )}
+      <RelatedSectionsBar
+        sectionKey={
+          subTab === 'profile'
+            ? 'manage:modules'
+            : subTab === 'admin'
+              ? 'manage:admin'
+              : subTab === 'reminders'
+                ? 'manage:reminders'
+                : subTab === 'modules'
+                  ? 'manage:modules'
+                  : subTab === 'ai'
+                    ? 'manage:ai'
+                    : subTab === 'eitaa'
+                      ? 'manage:eitaa'
+                      : subTab === 'content'
+                        ? 'manage:content'
+                        : 'manage:data'
+        }
+        onJump={onJump}
+        showCulture={state.settings.modules.culture}
+        showExperts={state.settings.modules.experts}
+        showStories={state.settings.modules.stories}
+      />
     </div>
   );
 }

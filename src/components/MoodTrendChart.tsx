@@ -7,29 +7,21 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import {MOOD_OPTIONS} from '../data/content';
+import {getMoodLabel, getMoodScore, useMoodCatalog} from '../lib/moodStore';
 import {toPersianDigits} from '../lib/storage';
-import type {MoodEntry, MoodId} from '../types';
+import type {MoodEntry} from '../types';
 
 interface MoodTrendChartProps {
   moods: MoodEntry[];
   isDark: boolean;
 }
 
-const MOOD_SCORES: Record<MoodId, number> = {
-  grateful: 5,
-  calm: 4,
-  tired: 3,
-  numb: 2,
-  anxious: 1,
-};
-
 const SCORE_LABELS: Record<number, string> = {
-  5: 'خوب و شکرگزار',
+  5: 'عالی (خوب / شکرگزار / شاد)',
   4: 'آرام',
   3: 'خسته',
-  2: 'بی‌حس',
-  1: 'مضطرب',
+  2: 'غمگین یا بی‌حس',
+  1: 'مضطرب یا عصبانی',
 };
 
 interface DayDatum {
@@ -49,6 +41,7 @@ function toLocalDateKey(date: Date): string {
 }
 
 export function MoodTrendChart({moods, isDark}: MoodTrendChartProps) {
+  const {categories} = useMoodCatalog();
   const today = new Date();
   const days: DayDatum[] = [];
 
@@ -82,7 +75,7 @@ export function MoodTrendChart({moods, isDark}: MoodTrendChartProps) {
       });
     } else {
       const avg =
-        dayMoods.reduce((sum, item) => sum + (MOOD_SCORES[item.mood] ?? 3), 0) /
+        dayMoods.reduce((sum, item) => sum + getMoodScore(item.mood, categories), 0) /
         dayMoods.length;
       const rounded = Math.round(avg * 10) / 10;
 
@@ -90,8 +83,8 @@ export function MoodTrendChart({moods, isDark}: MoodTrendChartProps) {
       dayMoods.forEach((m) => {
         freq[m.mood] = (freq[m.mood] || 0) + 1;
       });
-      const topMoodId = Object.entries(freq).sort((a, b) => b[1] - a[1])[0]?.[0] as MoodId;
-      const topMoodLabel = MOOD_OPTIONS.find((x) => x.id === topMoodId)?.label || null;
+      const topMoodId = Object.entries(freq).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+      const topMoodLabel = topMoodId ? getMoodLabel(topMoodId, categories) : null;
 
       days.push({
         dateKey: key,
@@ -125,7 +118,7 @@ export function MoodTrendChart({moods, isDark}: MoodTrendChartProps) {
             روند حال‌وهوای ۷ روز گذشته
           </h2>
           <p className="text-xs text-[#6E7D79] dark:text-[#849690] mt-0.5">
-            از ۱ (مضطرب) تا ۵ (خوب و شکرگزار) بر اساس ثبت‌های روزانه شما
+            از ۱ (مضطرب یا عصبانی) تا ۵ (خوب، شکرگزار یا شاد) بر اساس ثبت‌های روزانه
           </p>
         </div>
 

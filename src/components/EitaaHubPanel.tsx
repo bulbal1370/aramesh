@@ -1207,8 +1207,8 @@ export function EitaaHubPanel({isDark, onShowToast}: EitaaHubPanelProps) {
                   <option value="mood">دماسنج حال (mood)</option>
                   <option value="worry">صندوقچه نگرانی (worry)</option>
                   <option value="experts">روان‌شناسان (experts)</option>
-                  <option value="hafez">فال حافظ (hafez)</option>
                   <option value="estekhareh">استخاره (estekhareh)</option>
+                  <option value="hafez">فال حافظ (hafez)</option>
                 </select>
                 <input
                   type="text"

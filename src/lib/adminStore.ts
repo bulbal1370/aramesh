@@ -296,10 +296,12 @@ export function generateAuthorityCode(gateway: SandboxGatewayId): string {
   return `${prefix}000000${rand}`;
 }
 
-// ---------- Companion Daily Quota & Billing Config ----------
+// ---------- Companion Daily Quota, Credit Packs & Subscriptions ----------
 
 export const COMPANION_BILLING_KEY = 'aramesh_companion_billing_v1';
 export const COMPANION_USAGE_KEY = 'aramesh_companion_usage_v1';
+
+export type CompanionPlanId = 'single' | 'pack' | 'monthly' | 'yearly';
 
 export interface CompanionBillingConfig {
   enabled: boolean;
@@ -307,6 +309,20 @@ export interface CompanionBillingConfig {
   extraMessageFeeToman: number;
   packCredits: number;
   packFeeToman: number;
+  // Monthly subscription
+  monthlyEnabled: boolean;
+  monthlyTitle: string;
+  monthlyUnlimited: boolean;
+  monthlyCredits: number;
+  monthlyFeeToman: number;
+  monthlyDiscountPercent: number;
+  // Yearly subscription
+  yearlyEnabled: boolean;
+  yearlyTitle: string;
+  yearlyUnlimited: boolean;
+  yearlyCredits: number;
+  yearlyFeeToman: number;
+  yearlyDiscountPercent: number;
 }
 
 export interface CompanionUsageState {
@@ -314,6 +330,10 @@ export interface CompanionUsageState {
   usedToday: number;
   extraCredits: number;
   totalPaidRequests: number;
+  activePlan?: 'none' | 'monthly' | 'yearly';
+  planTitle?: string;
+  planExpiresAt?: string;
+  planUnlimited?: boolean;
 }
 
 export interface CompanionQuotaStatus {
@@ -325,7 +345,11 @@ export interface CompanionQuotaStatus {
   extraCredits: number;
   totalPaidRequests: number;
   canSend: boolean;
-  nextSource: 'unlimited' | 'free' | 'credit' | 'blocked';
+  nextSource: 'unlimited' | 'subscription' | 'free' | 'credit' | 'blocked';
+  activePlan: 'none' | 'monthly' | 'yearly';
+  planTitle?: string;
+  planExpiresAt?: string;
+  planUnlimited: boolean;
 }
 
 export const DEFAULT_COMPANION_BILLING: CompanionBillingConfig = {
@@ -334,7 +358,40 @@ export const DEFAULT_COMPANION_BILLING: CompanionBillingConfig = {
   extraMessageFeeToman: 15000,
   packCredits: 10,
   packFeeToman: 95000,
+  monthlyEnabled: true,
+  monthlyTitle: 'اشتراک ماهانه همراه',
+  monthlyUnlimited: true,
+  monthlyCredits: 150,
+  monthlyFeeToman: 290000,
+  monthlyDiscountPercent: 15,
+  yearlyEnabled: true,
+  yearlyTitle: 'اشتراک سالیانه همراه',
+  yearlyUnlimited: true,
+  yearlyCredits: 2000,
+  yearlyFeeToman: 2490000,
+  yearlyDiscountPercent: 30,
 };
+
+export function computeDiscountedFee(baseFee: number, discountPercent: number): {
+  originalFee: number;
+  discountPercent: number;
+  finalFee: number;
+  savings: number;
+} {
+  const originalFee = Math.max(1000, Math.round(Number(baseFee) || 1000));
+  const clamped = Math.max(0, Math.min(90, Math.round(Number(discountPercent) || 0)));
+  if (clamped === 0) {
+    return {originalFee, discountPercent: 0, finalFee: originalFee, savings: 0};
+  }
+  const rawFinal = Math.round((originalFee * (100 - clamped)) / 100);
+  const roundedFinal = Math.max(1000, Math.round(rawFinal / 1000) * 1000);
+  return {
+    originalFee,
+    discountPercent: clamped,
+    finalFee: Math.min(originalFee, roundedFinal),
+    savings: Math.max(0, originalFee - Math.min(originalFee, roundedFinal)),
+  };
+}
 
 function getLocalDateKey(): string {
   const d = new Date();
@@ -361,11 +418,51 @@ export function loadCompanionBillingConfig(): CompanionBillingConfig {
       ),
       packCredits: Math.max(
         2,
-        Math.min(200, Number.isFinite(Number(parsed.packCredits)) ? Math.round(Number(parsed.packCredits)) : 10),
+        Math.min(500, Number.isFinite(Number(parsed.packCredits)) ? Math.round(Number(parsed.packCredits)) : 10),
       ),
       packFeeToman: Math.max(
         5000,
         Number.isFinite(Number(parsed.packFeeToman)) ? Math.round(Number(parsed.packFeeToman)) : 95000,
+      ),
+      monthlyEnabled:
+        typeof parsed.monthlyEnabled === 'boolean' ? parsed.monthlyEnabled : true,
+      monthlyTitle:
+        typeof parsed.monthlyTitle === 'string' && parsed.monthlyTitle.trim()
+          ? parsed.monthlyTitle.trim().slice(0, 60)
+          : DEFAULT_COMPANION_BILLING.monthlyTitle,
+      monthlyUnlimited:
+        typeof parsed.monthlyUnlimited === 'boolean' ? parsed.monthlyUnlimited : true,
+      monthlyCredits: Math.max(
+        10,
+        Math.min(10000, Number.isFinite(Number(parsed.monthlyCredits)) ? Math.round(Number(parsed.monthlyCredits)) : 150),
+      ),
+      monthlyFeeToman: Math.max(
+        5000,
+        Number.isFinite(Number(parsed.monthlyFeeToman)) ? Math.round(Number(parsed.monthlyFeeToman)) : 290000,
+      ),
+      monthlyDiscountPercent: Math.max(
+        0,
+        Math.min(90, Number.isFinite(Number(parsed.monthlyDiscountPercent)) ? Math.round(Number(parsed.monthlyDiscountPercent)) : 15),
+      ),
+      yearlyEnabled:
+        typeof parsed.yearlyEnabled === 'boolean' ? parsed.yearlyEnabled : true,
+      yearlyTitle:
+        typeof parsed.yearlyTitle === 'string' && parsed.yearlyTitle.trim()
+          ? parsed.yearlyTitle.trim().slice(0, 60)
+          : DEFAULT_COMPANION_BILLING.yearlyTitle,
+      yearlyUnlimited:
+        typeof parsed.yearlyUnlimited === 'boolean' ? parsed.yearlyUnlimited : true,
+      yearlyCredits: Math.max(
+        50,
+        Math.min(50000, Number.isFinite(Number(parsed.yearlyCredits)) ? Math.round(Number(parsed.yearlyCredits)) : 2000),
+      ),
+      yearlyFeeToman: Math.max(
+        10000,
+        Number.isFinite(Number(parsed.yearlyFeeToman)) ? Math.round(Number(parsed.yearlyFeeToman)) : 2490000,
+      ),
+      yearlyDiscountPercent: Math.max(
+        0,
+        Math.min(90, Number.isFinite(Number(parsed.yearlyDiscountPercent)) ? Math.round(Number(parsed.yearlyDiscountPercent)) : 30),
       ),
     };
   } catch {
@@ -378,8 +475,20 @@ export function saveCompanionBillingConfig(config: CompanionBillingConfig): void
     enabled: Boolean(config.enabled),
     freeDailyLimit: Math.max(0, Math.min(100, Math.round(config.freeDailyLimit || 0))),
     extraMessageFeeToman: Math.max(1000, Math.round(config.extraMessageFeeToman || 15000)),
-    packCredits: Math.max(2, Math.min(200, Math.round(config.packCredits || 10))),
+    packCredits: Math.max(2, Math.min(500, Math.round(config.packCredits || 10))),
     packFeeToman: Math.max(5000, Math.round(config.packFeeToman || 95000)),
+    monthlyEnabled: Boolean(config.monthlyEnabled),
+    monthlyTitle: (config.monthlyTitle || DEFAULT_COMPANION_BILLING.monthlyTitle).trim().slice(0, 60),
+    monthlyUnlimited: Boolean(config.monthlyUnlimited),
+    monthlyCredits: Math.max(10, Math.min(10000, Math.round(config.monthlyCredits || 150))),
+    monthlyFeeToman: Math.max(5000, Math.round(config.monthlyFeeToman || 290000)),
+    monthlyDiscountPercent: Math.max(0, Math.min(90, Math.round(config.monthlyDiscountPercent || 0))),
+    yearlyEnabled: Boolean(config.yearlyEnabled),
+    yearlyTitle: (config.yearlyTitle || DEFAULT_COMPANION_BILLING.yearlyTitle).trim().slice(0, 60),
+    yearlyUnlimited: Boolean(config.yearlyUnlimited),
+    yearlyCredits: Math.max(50, Math.min(50000, Math.round(config.yearlyCredits || 2000))),
+    yearlyFeeToman: Math.max(10000, Math.round(config.yearlyFeeToman || 2490000)),
+    yearlyDiscountPercent: Math.max(0, Math.min(90, Math.round(config.yearlyDiscountPercent || 0))),
   };
   try {
     localStorage.setItem(COMPANION_BILLING_KEY, JSON.stringify(sanitized));
@@ -394,23 +503,56 @@ export function resetCompanionBillingConfig(): CompanionBillingConfig {
   return {...DEFAULT_COMPANION_BILLING};
 }
 
+function isPlanActive(usage: CompanionUsageState): boolean {
+  if (!usage.activePlan || usage.activePlan === 'none' || !usage.planExpiresAt) return false;
+  return new Date(usage.planExpiresAt).getTime() > Date.now();
+}
+
 export function loadCompanionUsageState(): CompanionUsageState {
   const today = getLocalDateKey();
   try {
     const raw = localStorage.getItem(COMPANION_USAGE_KEY);
     if (!raw) {
-      return {date: today, usedToday: 0, extraCredits: 0, totalPaidRequests: 0};
+      return {
+        date: today,
+        usedToday: 0,
+        extraCredits: 0,
+        totalPaidRequests: 0,
+        activePlan: 'none',
+        planUnlimited: false,
+      };
     }
     const parsed = JSON.parse(raw) as Partial<CompanionUsageState>;
     const isSameDay = parsed.date === today;
-    return {
+    const base: CompanionUsageState = {
       date: today,
       usedToday: isSameDay ? Math.max(0, Math.round(Number(parsed.usedToday) || 0)) : 0,
       extraCredits: Math.max(0, Math.round(Number(parsed.extraCredits) || 0)),
       totalPaidRequests: Math.max(0, Math.round(Number(parsed.totalPaidRequests) || 0)),
+      activePlan:
+        parsed.activePlan === 'monthly' || parsed.activePlan === 'yearly'
+          ? parsed.activePlan
+          : 'none',
+      planTitle: typeof parsed.planTitle === 'string' ? parsed.planTitle : undefined,
+      planExpiresAt: typeof parsed.planExpiresAt === 'string' ? parsed.planExpiresAt : undefined,
+      planUnlimited: Boolean(parsed.planUnlimited),
     };
+    if (!isPlanActive(base)) {
+      base.activePlan = 'none';
+      base.planUnlimited = false;
+      base.planTitle = undefined;
+      base.planExpiresAt = undefined;
+    }
+    return base;
   } catch {
-    return {date: today, usedToday: 0, extraCredits: 0, totalPaidRequests: 0};
+    return {
+      date: today,
+      usedToday: 0,
+      extraCredits: 0,
+      totalPaidRequests: 0,
+      activePlan: 'none',
+      planUnlimited: false,
+    };
   }
 }
 
@@ -426,6 +568,9 @@ function saveCompanionUsageState(usage: CompanionUsageState): void {
 export function getCompanionQuotaStatus(): CompanionQuotaStatus {
   const config = loadCompanionBillingConfig();
   const usage = loadCompanionUsageState();
+  const hasActiveSub = isPlanActive(usage);
+  const subUnlimited = hasActiveSub && Boolean(usage.planUnlimited);
+
   if (!config.enabled) {
     return {
       enabled: false,
@@ -437,8 +582,31 @@ export function getCompanionQuotaStatus(): CompanionQuotaStatus {
       totalPaidRequests: usage.totalPaidRequests,
       canSend: true,
       nextSource: 'unlimited',
+      activePlan: hasActiveSub ? usage.activePlan || 'none' : 'none',
+      planTitle: hasActiveSub ? usage.planTitle : undefined,
+      planExpiresAt: hasActiveSub ? usage.planExpiresAt : undefined,
+      planUnlimited: subUnlimited,
     };
   }
+
+  if (subUnlimited) {
+    return {
+      enabled: true,
+      date: usage.date,
+      usedToday: usage.usedToday,
+      freeLimit: config.freeDailyLimit,
+      freeRemaining: Math.max(0, config.freeDailyLimit - usage.usedToday),
+      extraCredits: usage.extraCredits,
+      totalPaidRequests: usage.totalPaidRequests,
+      canSend: true,
+      nextSource: 'subscription',
+      activePlan: usage.activePlan || 'none',
+      planTitle: usage.planTitle,
+      planExpiresAt: usage.planExpiresAt,
+      planUnlimited: true,
+    };
+  }
+
   const freeRemaining = Math.max(0, config.freeDailyLimit - usage.usedToday);
   const nextSource: CompanionQuotaStatus['nextSource'] =
     freeRemaining > 0 ? 'free' : usage.extraCredits > 0 ? 'credit' : 'blocked';
@@ -452,12 +620,16 @@ export function getCompanionQuotaStatus(): CompanionQuotaStatus {
     totalPaidRequests: usage.totalPaidRequests,
     canSend: nextSource !== 'blocked',
     nextSource,
+    activePlan: hasActiveSub ? usage.activePlan || 'none' : 'none',
+    planTitle: hasActiveSub ? usage.planTitle : undefined,
+    planExpiresAt: hasActiveSub ? usage.planExpiresAt : undefined,
+    planUnlimited: false,
   };
 }
 
 export function consumeCompanionRequest(): {
   allowed: boolean;
-  source: 'unlimited' | 'free' | 'credit' | 'blocked';
+  source: 'unlimited' | 'subscription' | 'free' | 'credit' | 'blocked';
 } {
   const config = loadCompanionBillingConfig();
   const usage = loadCompanionUsageState();
@@ -465,6 +637,15 @@ export function consumeCompanionRequest(): {
   if (!config.enabled) {
     saveCompanionUsageState({...usage, usedToday: usage.usedToday + 1});
     return {allowed: true, source: 'unlimited'};
+  }
+
+  if (isPlanActive(usage) && usage.planUnlimited) {
+    saveCompanionUsageState({
+      ...usage,
+      usedToday: usage.usedToday + 1,
+      totalPaidRequests: usage.totalPaidRequests + 1,
+    });
+    return {allowed: true, source: 'subscription'};
   }
 
   if (usage.usedToday < config.freeDailyLimit) {
@@ -491,6 +672,44 @@ export function addCompanionCredits(credits: number): CompanionUsageState {
   const next: CompanionUsageState = {
     ...usage,
     extraCredits: usage.extraCredits + safeCredits,
+  };
+  saveCompanionUsageState(next);
+  return next;
+}
+
+export function activateCompanionSubscription(
+  plan: 'monthly' | 'yearly',
+  title: string,
+  unlimited: boolean,
+  creditsIfLimited: number,
+): CompanionUsageState {
+  const usage = loadCompanionUsageState();
+  const baseMs =
+    isPlanActive(usage) && usage.planExpiresAt
+      ? Math.max(Date.now(), new Date(usage.planExpiresAt).getTime())
+      : Date.now();
+  const durationDays = plan === 'yearly' ? 365 : 30;
+  const expiresAt = new Date(baseMs + durationDays * 24 * 60 * 60 * 1000).toISOString();
+  const next: CompanionUsageState = {
+    ...usage,
+    activePlan: plan,
+    planTitle: title,
+    planExpiresAt: expiresAt,
+    planUnlimited: unlimited,
+    extraCredits: unlimited ? usage.extraCredits : usage.extraCredits + Math.max(0, Math.round(creditsIfLimited || 0)),
+  };
+  saveCompanionUsageState(next);
+  return next;
+}
+
+export function cancelCompanionSubscription(): CompanionUsageState {
+  const usage = loadCompanionUsageState();
+  const next: CompanionUsageState = {
+    ...usage,
+    activePlan: 'none',
+    planTitle: undefined,
+    planExpiresAt: undefined,
+    planUnlimited: false,
   };
   saveCompanionUsageState(next);
   return next;
@@ -595,6 +814,8 @@ export interface PendingZarinpalOrder {
   companion?: {
     credits: number;
     packageTitle: string;
+    planId?: CompanionPlanId;
+    unlimited?: boolean;
   };
 }
 

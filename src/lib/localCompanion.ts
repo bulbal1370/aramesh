@@ -260,3 +260,44 @@ export function buildLocalCbtReframe(context: string, thought: string) {
     controlStep: `یک کار کوچک ۲ دقیقه‌ای برای «${context || 'الان'}» انجام بده تا حس کنترل برگردد.`,
   };
 }
+
+export function analyzeWorryLocally(text: string): {
+  bucket: 'control' | 'later';
+  suggestedStep: string;
+  reason: string;
+} {
+  const normalized = text.replace(/\u200c/g, ' ').toLowerCase();
+
+  const outOfControl =
+    /آینده|تورم|گرانی|دلار|اقتصاد|سیاست|جنگ|زلزله|حرف مردم|قضاوت|گذشته|اگر نشود|اگه نشود|شانس|قسمت|هوا|ترافیک/.test(
+      normalized,
+    );
+  const controllableAction =
+    /ایمیل|پیام|زنگ|تماس|پروژه|درس|امتحان|کنکور|برنامه|خواب|ورزش|پزشک|دکتر|قسط|حساب|خرید|اتاق|صحبت|گفتگو|گفت‌وگو|نه گفتن|مرز|کار/.test(
+      normalized,
+    );
+
+  if (controllableAction && !/تورم|دلار|گرانی|سیاست|جنگ|گذشته/.test(normalized)) {
+    return {
+      bucket: 'control',
+      suggestedStep:
+        'فقط کوچک‌ترین اقدام ۱۰ دقیقه‌ای این موضوع را مشخص کن و در تقویم امروزت بگذار.',
+      reason: 'این موضوع دست‌کم یک قدم واقعی و قابل‌اجرا دارد که امروز در اختیار خودت است.',
+    };
+  }
+
+  if (outOfControl) {
+    return {
+      bucket: 'later',
+      suggestedStep: 'این فکر را به صندوقچه بسپار و فقط در «زمان نگرانی» روزانه‌ات مرور کن.',
+      reason: 'بخش اصلی این نگرانی خارج از کنترل فوری توست؛ نگه داشتنش در ذهنت الان فقط انرژی می‌گیرد.',
+    };
+  }
+
+  return {
+    bucket: 'control',
+    suggestedStep: 'یک کاغذ بردار و فقط یک کار کوچک را که همین امروز از پسش برمی‌آیی بنویس.',
+    reason: 'بیاییم ببینیم چه سهم کوچکی از این دغدغه در کنترل توست تا احساس آرامش و تسلط برگردد.',
+  };
+}
+

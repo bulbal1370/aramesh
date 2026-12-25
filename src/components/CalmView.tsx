@@ -1,9 +1,6 @@
 import {useEffect, useMemo, useState} from 'react';
 import {
-  ArrowLeft,
-  BookOpen,
-  Heart,
-  MessageCircleHeart,
+  Check,
   Minus,
   Moon,
   Pause,
@@ -11,19 +8,17 @@ import {
   Plus,
   RotateCcw,
   ShieldCheck,
-  Sliders,
+  SlidersHorizontal,
   Sparkles,
   Timer,
   Trash2,
   Volume2,
   VolumeX,
   Wind,
+  X,
 } from 'lucide-react';
 import {
   BREATHING_PRESETS,
-  DEFAULT_COPING_CARDS,
-  GROUNDING_STEPS,
-  SLEEP_STORIES,
   SOUND_PRESET_MIXES,
   SOUND_TRACKS,
 } from '../data/content';
@@ -31,8 +26,12 @@ import {ambientAudio, type AudioPlaybackStatus} from '../lib/audioEngine';
 import {triggerHaptic} from '../lib/eitaaSdk';
 import {createId, toPersianDigits} from '../lib/storage';
 import type {AppState, CozyGameState, CustomCopingCard, NavTab, SoundTrackId} from '../types';
+import {BoxBreathingGuide} from './BoxBreathingGuide';
 import {CozyGamesView} from './CozyGamesView';
+import {NightStoriesSection} from './NightStoriesSection';
+import {QuickCalmMethodsSection} from './QuickCalmMethodsSection';
 import {QuickFocusGames} from './QuickFocusGames';
+import {RelatedSectionsBar} from './RelatedSectionsBar';
 
 interface SavedCustomMix {
   id: string;
@@ -41,6 +40,13 @@ interface SavedCustomMix {
 }
 
 const CUSTOM_MIXES_KEY = 'aramesh_custom_mixes_v1';
+
+const BODY_RESET_STEPS = [
+  'شانه‌ها را بالا بیاور، ۳ ثانیه نگه دار و آرام پایین بینداز.',
+  'فک و زبان را رها کن؛ دندان‌ها را از هم فاصله بده.',
+  'کف هر دو پا را محکم روی زمین حس کن.',
+  'یک جرعه آب خنک بنوش یا دست‌ها را با آب سرد بشوی.',
+];
 
 function loadCustomMixes(): SavedCustomMix[] {
   try {
@@ -78,7 +84,7 @@ interface CalmViewProps {
   onUpdateCozyGames: (patch: Partial<CozyGameState>, rewardPoints?: number) => void;
   onAddCopingCard: (card: CustomCopingCard) => void;
   onDeleteCopingCard: (id: string) => void;
-  onJump: (tab: NavTab, subTab?: string) => void;
+  onJump: (tab: NavTab, subTab?: string, preset?: string) => void;
 }
 
 function formatSec(total: number): string {
@@ -118,15 +124,20 @@ export function CalmView({
     initialSubTab === 'focus' ||
       initialSubTab === 'sound' ||
       initialSubTab === 'coping' ||
-      initialSubTab === 'stories'
+      (initialSubTab === 'stories' && showStories)
       ? initialSubTab
       : 'breath',
   );
   const [focusMode, setFocusMode] = useState<'cozy' | 'quick'>('cozy');
+  const [copingPane, setCopingPane] = useState<'methods' | 'body'>('methods');
 
-  // Breathing engine + Custom timer builder + Voice guidance
+  // Breathing engine + collapsible custom settings
+  const [breathMode, setBreathMode] = useState<'box' | 'presets'>(
+    initialPresetId && initialPresetId !== 'box-4444' ? 'presets' : 'box',
+  );
   const [presetId, setPresetId] = useState<string>(initialPresetId || BREATHING_PRESETS[0].id);
   const [useCustom, setUseCustom] = useState(false);
+  const [customDrawerOpen, setCustomDrawerOpen] = useState(false);
   const [customInhale, setCustomInhale] = useState(4);
   const [customHold, setCustomHold] = useState(2);
   const [customExhale, setCustomExhale] = useState(6);
@@ -136,16 +147,16 @@ export function CalmView({
   const activePreset = useMemo(() => {
     if (useCustom) {
       const phases = [
-        {label: 'نفس داخل', seconds: customInhale, instruction: 'آرام از بینی نفس بکش', scale: 1.24},
+        {label: 'نفس داخل', seconds: customInhale, instruction: 'آرام از بینی نفس بکش', scale: 1.22},
         ...(customHold > 0
-          ? [{label: 'مکث کوتاه', seconds: customHold, instruction: 'نفس را آرام نگه دار', scale: 1.24}]
+          ? [{label: 'مکث کوتاه', seconds: customHold, instruction: 'نفس را آرام نگه دار', scale: 1.22}]
           : []),
         {label: 'نفس بیرون', seconds: customExhale, instruction: 'آهسته از دهان بیرون بده', scale: 0.86},
       ];
       return {
         id: 'custom',
-        title: `تایمر دلخواه (${toPersianDigits(customInhale)}-${toPersianDigits(customHold)}-${toPersianDigits(customExhale)})`,
-        subtitle: 'تنظیم‌شده توسط خودت',
+        title: `دلخواه (${toPersianDigits(customInhale)}-${toPersianDigits(customHold)}-${toPersianDigits(customExhale)})`,
+        subtitle: 'تنظیم‌شده توسط تو',
         defaultCycles: customCycles,
         phases,
       };
@@ -159,27 +170,15 @@ export function CalmView({
   const [secLeft, setSecLeft] = useState(activePreset.phases[0].seconds);
   const [finished, setFinished] = useState(false);
 
-  // Grounding & Coping state
-  const [checkedGround, setCheckedGround] = useState<number[]>([]);
+  // Coping interactive checklist
   const [checkedBody, setCheckedBody] = useState<number[]>([]);
-  const [showAddCard, setShowAddCard] = useState(false);
-  const [cardTitle, setCardTitle] = useState('');
-  const [cardPrompt, setCardPrompt] = useState('');
-  const [cardStep, setCardStep] = useState('');
 
-  // Stories state + narrator
-  const [activeStoryId, setActiveStoryId] = useState<string>(SLEEP_STORIES[0].id);
-  const [storyFontLarge, setStoryFontLarge] = useState(false);
-  const [storyPlaying, setStoryPlaying] = useState(false);
-  const [storyPaused, setStoryPaused] = useState(false);
-  const [storyRate, setStoryRate] = useState<number>(0.9);
-  const [storyParaIdx, setStoryParaIdx] = useState<number>(-1);
-  const [storyVoiceNotice, setStoryVoiceNotice] = useState<string>('');
+  // Sound view popovers
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
-
-  // Custom mixes state
   const [customMixes, setCustomMixes] = useState<SavedCustomMix[]>(loadCustomMixes);
   const [newMixName, setNewMixName] = useState('');
+  const [showSaveMix, setShowSaveMix] = useState(false);
+  const [showSleepPicker, setShowSleepPicker] = useState(false);
 
   useEffect(() => {
     try {
@@ -188,12 +187,6 @@ export function CalmView({
       // ignore storage errors
     }
   }, [customMixes]);
-
-  useEffect(() => {
-    return () => {
-      ambientAudio.stopStory();
-    };
-  }, []);
 
   useEffect(() => {
     if (
@@ -208,7 +201,13 @@ export function CalmView({
   }, [initialSubTab, showStories]);
 
   useEffect(() => {
+    if (initialPresetId === 'box-4444') {
+      setBreathMode('box');
+      setRunning(false);
+      return;
+    }
     if (initialPresetId && BREATHING_PRESETS.some((p) => p.id === initialPresetId)) {
+      setBreathMode('presets');
       setUseCustom(false);
       setPresetId(initialPresetId);
       const next = BREATHING_PRESETS.find((p) => p.id === initialPresetId)!;
@@ -220,7 +219,6 @@ export function CalmView({
     }
   }, [initialPresetId]);
 
-  // Reset cleanly when custom values change while stopped
   useEffect(() => {
     if (!running && useCustom) {
       setCycle(1);
@@ -230,7 +228,6 @@ export function CalmView({
     }
   }, [customInhale, customHold, customExhale, customCycles, useCustom, running, activePreset.phases]);
 
-  // Stop voice on unmount
   useEffect(() => {
     return () => {
       ambientAudio.stopVoice();
@@ -276,6 +273,7 @@ export function CalmView({
     if (!next) return;
     ambientAudio.stopVoice();
     setUseCustom(false);
+    setCustomDrawerOpen(false);
     setPresetId(id);
     setRunning(false);
     setFinished(false);
@@ -311,22 +309,6 @@ export function CalmView({
     setRunning(true);
   };
 
-  const handleCreateCard = () => {
-    if (!cardTitle.trim() || !cardStep.trim()) return;
-    onAddCopingCard({
-      id: createId('cop'),
-      category: 'روش شخصی من',
-      title: cardTitle.trim(),
-      prompt: cardPrompt.trim() || 'وقتی استرس یا کلافگی دارم',
-      step: cardStep.trim(),
-      isCustom: true,
-    });
-    setCardTitle('');
-    setCardPrompt('');
-    setCardStep('');
-    setShowAddCard(false);
-  };
-
   const currentPhase = activePreset.phases[phaseIdx] || activePreset.phases[0];
   const cycleSeconds = activePreset.phases.reduce((s, p) => s + p.seconds, 0);
   const elapsedInCycle =
@@ -337,22 +319,16 @@ export function CalmView({
     finished ? 0 : (activePreset.defaultCycles - cycle + 1) * cycleSeconds - elapsedInCycle,
   );
 
-  const allCards = [...customCopingCards, ...DEFAULT_COPING_CARDS];
-  const activeStory = SLEEP_STORIES.find((s) => s.id === activeStoryId) || SLEEP_STORIES[0];
-
   const tabs: Array<{
-    id: 'breath' | 'focus' | 'sound' | 'coping' | 'stories';
+    id: 'breath' | 'sound' | 'coping' | 'focus' | 'stories';
     label: string;
-    desc: string;
     icon: typeof Wind;
   }> = [
-    {id: 'breath', label: 'تنفس و تایمر', desc: '۶ تمرین + صدای راهنما', icon: Wind},
-    {id: 'focus', label: 'بازی و تمرکز', desc: 'گنجشک، گیاه، مرغ، صبحانه، حوض', icon: Sparkles},
-    {id: 'sound', label: 'صدای طبیعت', desc: 'باران، جنگل، سماور', icon: Volume2},
-    {id: 'coping', label: 'روش‌های آرام شدن', desc: 'تمرین حسی و کارت‌ها', icon: ShieldCheck},
-    ...(showStories
-      ? [{id: 'stories' as const, label: 'داستان خواب', desc: 'متن آرامش‌بخش شبانه', icon: Moon}]
-      : []),
+    {id: 'breath', label: 'تنفس', icon: Wind},
+    {id: 'sound', label: 'صداها', icon: Volume2},
+    {id: 'coping', label: 'آرام‌سازی', icon: ShieldCheck},
+    {id: 'focus', label: 'تمرکز', icon: Sparkles},
+    ...(showStories ? [{id: 'stories' as const, label: 'داستان شب', icon: Moon}] : []),
   ];
 
   const renderStepper = (
@@ -363,19 +339,19 @@ export function CalmView({
     unit: string,
     onChange: (next: number) => void,
   ) => (
-    <div className="flex items-center justify-between gap-3 py-2 border-b last:border-b-0 border-[#DFE6E1] dark:border-[#23332F]">
-      <span className="text-xs font-semibold text-[#17211F] dark:text-[#EEF2F0]">{label}</span>
-      <div className="flex items-center gap-2">
+    <div className="flex items-center justify-between gap-2 py-1.5">
+      <span className="text-xs font-semibold text-[#221F1A] dark:text-[#F4EFE6]">{label}</span>
+      <div className="flex items-center gap-1.5">
         <button
           type="button"
           onClick={() => onChange(Math.max(min, val - 1))}
           disabled={val <= min || running}
           aria-label={`کم کردن ${label}`}
-          className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#EBF0EC] dark:bg-[#1B2925] text-[#17211F] dark:text-[#EEF2F0] disabled:opacity-40 cursor-pointer"
+          className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#FFFDF9] dark:bg-[#182220] text-[#221F1A] dark:text-[#F4EFE6] disabled:opacity-40 cursor-pointer"
         >
           <Minus className="h-3.5 w-3.5" />
         </button>
-        <span className="w-16 text-center text-xs font-bold tabular-nums text-[#0F6B5C] dark:text-[#75C2B2]">
+        <span className="w-14 text-center text-xs font-bold tabular-nums text-[#14635C] dark:text-[#78C6B7]">
           {toPersianDigits(val)} {unit}
         </span>
         <button
@@ -383,7 +359,7 @@ export function CalmView({
           onClick={() => onChange(Math.min(max, val + 1))}
           disabled={val >= max || running}
           aria-label={`زیاد کردن ${label}`}
-          className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#EBF0EC] dark:bg-[#1B2925] text-[#17211F] dark:text-[#EEF2F0] disabled:opacity-40 cursor-pointer"
+          className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#FFFDF9] dark:bg-[#182220] text-[#221F1A] dark:text-[#F4EFE6] disabled:opacity-40 cursor-pointer"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>
@@ -392,24 +368,12 @@ export function CalmView({
   );
 
   return (
-    <div className="space-y-6 animate-enter">
-      {/* Friendly Category Header */}
-      <div className="rounded-3xl bg-[#E3F4F0] dark:bg-[#132924] border border-[#C6E5DC] dark:border-[#22453C] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center gap-4">
-        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#0F6B5C] dark:bg-[#75C2B2] text-white dark:text-[#0C1311]">
-          <Wind className="h-6 w-6" />
-        </span>
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-[#0F3F36] dark:text-[#E6F5F1]">
-            بخش آرامش
-          </h1>
-          <p className="text-sm text-[#2C5F55] dark:text-[#A4CCC2] mt-0.5 leading-relaxed">
-            هر وقت استرس داری یا خوابت نمی‌برد، از اینجا یک تمرین کوتاه تنفس یا صدای طبیعت انتخاب کن.
-          </p>
-        </div>
-      </div>
-
-      {/* Obvious Icon-Labeled Sub-Navigation Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+    <div className="space-y-3.5 sm:space-y-4 animate-enter max-w-[960px] mx-auto">
+      {/* Compact Single-Row Navigation Bar (replaces tall banner + 5 oversized cards) */}
+      <nav
+        aria-label="ابزارهای آرامش"
+        className="flex items-center gap-1 p-1 rounded-2xl bg-[#F2EBE0] dark:bg-[#1C2825] overflow-x-auto no-scrollbar"
+      >
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = subTab === tab.id;
@@ -417,226 +381,212 @@ export function CalmView({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setSubTab(tab.id)}
-              className={`text-right p-3.5 sm:p-4 rounded-2xl border transition-all cursor-pointer flex items-center gap-3 ${
+              onClick={() => {
+                if (tab.id !== subTab) triggerHaptic('select');
+                setSubTab(tab.id);
+              }}
+              aria-current={active ? 'page' : undefined}
+              className={`min-h-[42px] px-3 sm:px-4 rounded-xl text-xs sm:text-[13px] font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 flex-1 transition-colors cursor-pointer ${
                 active
-                  ? 'bg-[#0F6B5C] dark:bg-[#75C2B2] border-transparent text-white dark:text-[#0C1311] shadow-sm'
-                  : 'sanctuary-surface text-[#17211F] dark:text-[#EEF2F0] hover:border-[#0F6B5C]/45'
+                  ? 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716]'
+                  : 'text-[#5C5347] dark:text-[#A4B3AE] hover:text-[#221F1A] dark:hover:text-[#F4EFE6]'
               }`}
             >
-              <span
-                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                  active
-                    ? 'bg-white/20 dark:bg-black/15'
-                    : 'bg-[#E3F4F0] dark:bg-[#19302B] text-[#0F6B5C] dark:text-[#75C2B2]'
-                }`}
-              >
-                <Icon className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <p className="text-sm font-bold truncate">{tab.label}</p>
-                <p
-                  className={`text-[11px] truncate mt-0.5 ${
-                    active ? 'text-white/85 dark:text-[#0C1311]/75' : 'text-[#6E7D79] dark:text-[#849690]'
-                  }`}
-                >
-                  {tab.desc}
-                </p>
-              </div>
+              <Icon className="h-4 w-4 shrink-0" />
+              <span>{tab.label}</span>
             </button>
           );
         })}
-      </div>
+      </nav>
 
+      {/* ==================== TAB 1: BREATHING (ZERO-SCROLL FOCUS STAGE) ==================== */}
       {subTab === 'breath' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Presets + Custom timer switch */}
-          <div className="lg:col-span-5 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
-              {BREATHING_PRESETS.map((item) => {
-                const active = !useCustom && item.id === presetId;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleSelectPreset(item.id)}
-                    className={`w-full text-right p-4 rounded-2xl border cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-[#E3F4F0] dark:bg-[#19302B] border-[#0F6B5C] dark:border-[#75C2B2]'
-                        : 'sanctuary-surface hover:border-[#0F6B5C]/40'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-bold text-[#17211F] dark:text-[#EEF2F0]">
-                        {item.title}
-                      </p>
-                      <span className="text-[11px] font-semibold text-[#0F6B5C] dark:text-[#75C2B2] tabular-nums shrink-0">
-                        {toPersianDigits(item.defaultCycles)} دور
-                      </span>
-                    </div>
-                    <p className="text-xs text-[#52605C] dark:text-[#9EB0AA] mt-1">
-                      {item.subtitle}
-                    </p>
-                  </button>
-                );
-              })}
-
-              {/* Custom Timer Option */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-center">
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#EFE8DC] dark:bg-[#1A2522]">
               <button
                 type="button"
                 onClick={() => {
                   ambientAudio.stopVoice();
                   setRunning(false);
-                  setUseCustom(true);
+                  setBreathMode('box');
                 }}
-                className={`w-full text-right p-4 rounded-2xl border cursor-pointer transition-colors ${
-                  useCustom
-                    ? 'bg-[#E3F4F0] dark:bg-[#19302B] border-[#0F6B5C] dark:border-[#75C2B2]'
-                    : 'sanctuary-surface hover:border-[#0F6B5C]/40'
+                className={`min-h-[36px] px-4 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                  breathMode === 'box'
+                    ? 'bg-[#FFFDF9] dark:bg-[#273834] text-[#14635C] dark:text-[#78C6B7]'
+                    : 'text-[#7A6F61] dark:text-[#9EB0AA]'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-sm font-bold text-[#17211F] dark:text-[#EEF2F0] inline-flex items-center gap-1.5">
-                    <Sliders className="h-4 w-4 text-[#0F6B5C] dark:text-[#75C2B2]" />
-                    <span>تنظیم تایمر دلخواه</span>
-                  </p>
-                  <span className="text-[11px] text-[#6E7D79] tabular-nums">سفارشی</span>
-                </div>
-                <p className="text-xs text-[#52605C] dark:text-[#9EB0AA] mt-1">
-                  زمان دم، مکث، بازدم و تعداد دور را خودت مشخص کن
-                </p>
+                باکس مربعی
               </button>
-            </div>
-
-            {useCustom && (
-              <div className="sanctuary-surface rounded-2xl p-4 space-y-1">
-                {renderStepper('نفس داخل', customInhale, 2, 10, 'ثانیه', setCustomInhale)}
-                {renderStepper('مکث کوتاه', customHold, 0, 10, 'ثانیه', setCustomHold)}
-                {renderStepper('نفس بیرون', customExhale, 2, 12, 'ثانیه', setCustomExhale)}
-                {renderStepper('تعداد دور', customCycles, 1, 20, 'دور', setCustomCycles)}
-              </div>
-            )}
-          </div>
-
-          {/* Interactive Breath Circle & Voice Guidance */}
-          <div className="lg:col-span-7 sanctuary-surface rounded-3xl p-6 sm:p-8 flex flex-col items-center justify-center text-center min-h-[420px]">
-            <div className="w-full flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#DFE6E1] dark:border-[#23332F]">
-              <div className="text-right">
-                <p className="text-sm font-bold text-[#17211F] dark:text-[#EEF2F0]">
-                  {activePreset.title}
-                </p>
-                <p className="text-xs text-[#6E7D79] dark:text-[#849690] tabular-nums">
-                  دور {toPersianDigits(cycle)} از {toPersianDigits(activePreset.defaultCycles)} · باقی‌مانده {formatSec(remainingTotal)}
-                </p>
-              </div>
-
               <button
                 type="button"
                 onClick={() => {
-                  const next = !voiceEnabled;
-                  setVoiceEnabled(next);
-                  if (!next) ambientAudio.stopVoice();
+                  ambientAudio.stopVoice();
+                  setBreathMode('presets');
                 }}
-                className={`min-h-[40px] px-3.5 inline-flex items-center gap-1.5 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
-                  voiceEnabled
-                    ? 'bg-[#E3F4F0] dark:bg-[#19302B] text-[#0F6B5C] dark:text-[#75C2B2]'
-                    : 'bg-[#EBF0EC] dark:bg-[#1B2925] text-[#6E7D79]'
+                className={`min-h-[36px] px-4 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                  breathMode === 'presets'
+                    ? 'bg-[#FFFDF9] dark:bg-[#273834] text-[#14635C] dark:text-[#78C6B7]'
+                    : 'text-[#7A6F61] dark:text-[#9EB0AA]'
                 }`}
               >
-                {voiceEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-                <span>{voiceEnabled ? 'راهنمای صوتی: روشن' : 'راهنمای صوتی: خاموش'}</span>
-              </button>
-            </div>
-
-            <div className="relative flex h-60 w-60 items-center justify-center my-5">
-              <div
-                aria-hidden="true"
-                className="absolute inset-4 rounded-full border-2 border-dashed border-[#0F6B5C]/20 dark:border-[#75C2B2]/25"
-              />
-              <div
-                className="breath-orb h-40 w-40 rounded-full bg-[#E3F4F0] dark:bg-[#1A302B] flex flex-col items-center justify-center shadow-inner"
-                style={{
-                  transform: running ? `scale(${currentPhase.scale})` : 'scale(1)',
-                  transitionDuration: running ? `${currentPhase.seconds * 1000}ms` : '450ms',
-                }}
-              >
-                <span className="text-4xl font-bold text-[#0F6B5C] dark:text-[#75C2B2] tabular-nums">
-                  {finished ? 'تمام' : toPersianDigits(secLeft)}
-                </span>
-                <span className="text-sm font-bold text-[#17211F] dark:text-[#EEF2F0] mt-1">
-                  {finished ? 'آرام‌تر شدی' : currentPhase.label}
-                </span>
-              </div>
-            </div>
-
-            <p className="text-sm text-[#52605C] dark:text-[#9EB0AA] max-w-sm min-h-[44px] leading-relaxed">
-              {finished
-                ? 'آفرین! تمرین با موفقیت تمام شد و در گزارش امروزت ثبت شد.'
-                : currentPhase.instruction}
-            </p>
-
-            <div className="flex flex-wrap items-center justify-center gap-2.5 mt-4">
-              <button
-                type="button"
-                onClick={handleToggleRun}
-                className="min-h-[48px] px-8 inline-flex items-center gap-2 rounded-xl bg-[#0F6B5C] dark:bg-[#75C2B2] text-white dark:text-[#0C1311] text-sm font-bold cursor-pointer hover:bg-[#0B5246] dark:hover:bg-[#8FD2C4]"
-              >
-                {running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                <span>{running ? 'توقف موقت' : finished ? 'تکرار تمرین' : 'شروع تمرین'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleResetBreath}
-                className="min-h-[48px] px-4 inline-flex items-center gap-1.5 rounded-xl border border-[#DFE6E1] dark:border-[#23332F] text-sm text-[#52605C] dark:text-[#9EB0AA] cursor-pointer hover:bg-[#EBF0EC] dark:hover:bg-[#1B2925]"
-              >
-                <RotateCcw className="h-4 w-4" />
-                <span>از اول</span>
+                الگوهای آماده و دلخواه
               </button>
             </div>
           </div>
-        </div>
-      )}
 
-      {subTab === 'focus' && (
-        <div className="space-y-5">
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F2EBE0] dark:bg-[#202D2A]">
-            <button
-              type="button"
-              onClick={() => setFocusMode('cozy')}
-              className={`min-h-[40px] px-4 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                focusMode === 'cozy'
-                  ? 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716] shadow-sm'
-                  : 'text-[#5C5347] dark:text-[#B6C2BC]'
-              }`}
-            >
-              بازی‌های گرافیکی و مراقبت
-            </button>
-            <button
-              type="button"
-              onClick={() => setFocusMode('quick')}
-              className={`min-h-[40px] px-4 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                focusMode === 'quick'
-                  ? 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716] shadow-sm'
-                  : 'text-[#5C5347] dark:text-[#B6C2BC]'
-              }`}
-            >
-              تمرین‌های سریع تمرکز
-            </button>
-          </div>
-
-          {focusMode === 'cozy' ? (
-            <CozyGamesView
-              state={state}
-              chimeEnabled={chimeEnabled}
-              onUpdateCozyGames={onUpdateCozyGames}
-              onJump={onJump}
+          {breathMode === 'box' ? (
+            <BoxBreathingGuide
+              defaultChimeEnabled={chimeEnabled}
+              onCompleteBreath={onCompleteBreath}
             />
           ) : (
-            <QuickFocusGames chimeEnabled={chimeEnabled} onCompleteExercise={onCompleteBreath} />
+            <div className="space-y-3">
+              {/* Single-row scrollable preset selector */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {BREATHING_PRESETS.map((item) => {
+                  const active = !useCustom && item.id === presetId;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleSelectPreset(item.id)}
+                      className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
+                        active
+                          ? 'bg-[#14635C] dark:bg-[#78C6B7] border-transparent text-white dark:text-[#101716]'
+                          : 'bg-[#FFFDF9] dark:bg-[#182220] border-[#E4DACA] dark:border-[#2A3B37] text-[#5C5347] dark:text-[#B6C2BC]'
+                      }`}
+                    >
+                      {item.title}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    ambientAudio.stopVoice();
+                    setRunning(false);
+                    setUseCustom(true);
+                    setCustomDrawerOpen((v) => !v);
+                  }}
+                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer border transition-colors ${
+                    useCustom
+                      ? 'bg-[#14635C] dark:bg-[#78C6B7] border-transparent text-white dark:text-[#101716]'
+                      : 'bg-[#FFFDF9] dark:bg-[#182220] border-[#E4DACA] dark:border-[#2A3B37] text-[#5C5347] dark:text-[#B6C2BC]'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>دلخواه</span>
+                </button>
+              </div>
+
+              {/* Centered Zen Breath Orb */}
+              <div className="sanctuary-surface rounded-3xl p-4 sm:p-6 flex flex-col items-center text-center">
+                <div className="w-full flex items-center justify-between gap-2 pb-3 border-b border-[#EDE6DA] dark:border-[#243430]">
+                  <p className="text-xs text-[#7A6F61] dark:text-[#8B9992] tabular-nums truncate">
+                    <span className="font-bold text-[#14635C] dark:text-[#78C6B7]">
+                      دور {toPersianDigits(cycle)}/{toPersianDigits(activePreset.defaultCycles)}
+                    </span>
+                    {' · '}
+                    {formatSec(remainingTotal)}
+                  </p>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !voiceEnabled;
+                        setVoiceEnabled(next);
+                        if (!next) ambientAudio.stopVoice();
+                      }}
+                      aria-label={voiceEnabled ? 'خاموش کردن صوت راهنما' : 'روشن کردن صوت راهنما'}
+                      className={`flex h-9 w-9 items-center justify-center rounded-xl cursor-pointer transition-colors ${
+                        voiceEnabled
+                          ? 'bg-[#E2F1EE] dark:bg-[#1B332E] text-[#14635C] dark:text-[#78C6B7]'
+                          : 'bg-[#F2EBE0] dark:bg-[#202D2A] text-[#7A6F61] dark:text-[#8B9992]'
+                      }`}
+                    >
+                      {voiceEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+                    </button>
+                    {useCustom && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomDrawerOpen((v) => !v)}
+                        aria-label="تنظیم تایمر دلخواه"
+                        className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F2EBE0] dark:bg-[#202D2A] text-[#5C5347] dark:text-[#B6C2BC] cursor-pointer"
+                      >
+                        {customDrawerOpen ? (
+                          <X className="h-4 w-4" />
+                        ) : (
+                          <SlidersHorizontal className="h-4 w-4" />
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {useCustom && customDrawerOpen && (
+                  <div className="w-full mt-3 rounded-2xl bg-[#F2EBE0]/80 dark:bg-[#202D2A] px-4 py-2.5 divide-y divide-[#E4DACA] dark:divide-[#2A3B37] animate-enter">
+                    {renderStepper('دم', customInhale, 2, 10, 'ثانیه', setCustomInhale)}
+                    {renderStepper('مکث', customHold, 0, 10, 'ثانیه', setCustomHold)}
+                    {renderStepper('بازدم', customExhale, 2, 12, 'ثانیه', setCustomExhale)}
+                    {renderStepper('دور', customCycles, 1, 20, 'دور', setCustomCycles)}
+                  </div>
+                )}
+
+                <div className="relative flex h-52 w-52 sm:h-60 sm:w-60 items-center justify-center my-3 sm:my-4">
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-4 rounded-full border border-dashed border-[#14635C]/25 dark:border-[#78C6B7]/25"
+                  />
+                  <div
+                    className="breath-orb h-36 w-36 rounded-full bg-[#E2F1EE] dark:bg-[#1B332E] flex flex-col items-center justify-center border border-[#14635C]/15 dark:border-[#78C6B7]/20"
+                    style={{
+                      transform: running ? `scale(${currentPhase.scale})` : 'scale(1)',
+                      transitionDuration: running ? `${currentPhase.seconds * 1000}ms` : '450ms',
+                    }}
+                  >
+                    <span className="text-4xl font-bold text-[#14635C] dark:text-[#78C6B7] tabular-nums leading-none">
+                      {finished ? 'تمام' : toPersianDigits(secLeft)}
+                    </span>
+                    <span className="text-xs sm:text-sm font-bold text-[#221F1A] dark:text-[#F4EFE6] mt-2">
+                      {finished ? 'آرام‌تر شدی' : currentPhase.label}
+                    </span>
+                  </div>
+                </div>
+
+                <p className="text-xs sm:text-sm text-[#5C5347] dark:text-[#B6C2BC] max-w-sm leading-relaxed">
+                  {finished
+                    ? 'آفرین! تمرین تمام شد و در گزارش امروز ثبت شد.'
+                    : currentPhase.instruction}
+                </p>
+
+                <div className="flex items-center justify-center gap-2.5 mt-4 w-full max-w-xs">
+                  <button
+                    type="button"
+                    onClick={handleToggleRun}
+                    className="flex-1 min-h-[48px] px-6 inline-flex items-center justify-center gap-2 rounded-2xl bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716] text-sm font-bold cursor-pointer hover:bg-[#0E4C46] dark:hover:bg-[#94D7CA] transition-colors"
+                  >
+                    {running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                    <span>{running ? 'توقف' : finished ? 'تکرار' : 'شروع تمرین'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetBreath}
+                    aria-label="شروع از اول"
+                    className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-2xl bg-[#F2EBE0] dark:bg-[#202D2A] text-[#5C5347] dark:text-[#B6C2BC] cursor-pointer"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
         </div>
       )}
 
+      {/* ==================== TAB 2: AMBIENT SOUND MIXER ==================== */}
       {subTab === 'sound' && (() => {
         const activeTrackIds = (Object.keys(soundVolumes) as SoundTrackId[]).filter(
           (id) => (soundVolumes[id] || 0) > 0,
@@ -653,71 +603,86 @@ export function CalmView({
           });
           setCustomMixes((prev) => [{id: createId('mix'), label, volumes: snapshot}, ...prev].slice(0, 8));
           setNewMixName('');
+          setShowSaveMix(false);
           triggerHaptic('success');
         };
 
         return (
-          <div className="space-y-5">
-            {/* Master Audio Player Deck */}
-            <div className="sanctuary-surface rounded-3xl p-5 sm:p-6 space-y-4">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerHaptic('light');
-                      if (!hasActive) {
-                        onApplyMix(SOUND_PRESET_MIXES[0].volumes);
-                      } else if (audioStatus === 'blocked') {
-                        onUnlockAudio();
-                      } else {
-                        onTogglePlayPause();
-                      }
-                    }}
-                    aria-label={isPlayingNow ? 'توقف موقت پخش' : 'شروع پخش صدا'}
-                    className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#0C1311] cursor-pointer hover:opacity-90 transition-opacity shadow-sm"
-                  >
-                    {isPlayingNow ? (
-                      <Pause className="h-6 w-6 fill-current" />
-                    ) : (
-                      <Play className="h-6 w-6 fill-current mr-0.5" />
-                    )}
-                  </button>
+          <div className="space-y-3">
+            {/* Compact Master Playback Deck */}
+            <div className="sanctuary-surface rounded-3xl p-3.5 sm:p-4 space-y-3">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    if (!hasActive) onApplyMix(SOUND_PRESET_MIXES[0].volumes);
+                    else if (audioStatus === 'blocked') onUnlockAudio();
+                    else onTogglePlayPause();
+                  }}
+                  aria-label={isPlayingNow ? 'توقف موقت' : 'پخش صدا'}
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716] cursor-pointer"
+                >
+                  {isPlayingNow ? (
+                    <Pause className="h-5 w-5 fill-current" />
+                  ) : (
+                    <Play className="h-5 w-5 fill-current mr-0.5" />
+                  )}
+                </button>
 
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      {isPlayingNow && (
-                        <span className="inline-flex items-end gap-[2.5px] h-3.5 shrink-0" aria-hidden="true">
-                          <span className="w-[3px] h-full rounded-full bg-[#14635C] dark:bg-[#78C6B7] animate-eq-1" />
-                          <span className="w-[3px] h-full rounded-full bg-[#14635C] dark:bg-[#78C6B7] animate-eq-2" />
-                          <span className="w-[3px] h-full rounded-full bg-[#14635C] dark:bg-[#78C6B7] animate-eq-3" />
-                        </span>
-                      )}
-                      <h2 className="text-base font-bold text-[#17211F] dark:text-[#EEF2F0]">
-                        {!hasActive
-                          ? 'فضای صوتی آماده است'
-                          : audioStatus === 'blocked'
-                            ? 'برای شنیدن صدا، پخش را بزن'
-                            : soundPaused
-                              ? 'پخش موقتاً متوقف شده'
-                              : soundMuted
-                                ? 'صدا بی‌صدا شده'
-                                : `در حال پخش ${toPersianDigits(activeTrackIds.length)} صدا`}
-                      </h2>
-                    </div>
-                    <p className="text-xs text-[#6E7D79] dark:text-[#849690] tabular-nums">
-                      {hasActive
-                        ? activeTrackIds
-                            .map((id) => SOUND_TRACKS.find((t) => t.id === id)?.title)
-                            .filter(Boolean)
-                            .join(' · ')
-                        : 'یکی از صداهای پایین را انتخاب کن تا حتی بدون اینترنت همراهت شود'}
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="text-sm font-bold text-[#221F1A] dark:text-[#F4EFE6] truncate">
+                      {!hasActive
+                        ? 'یک صدا انتخاب کن'
+                        : audioStatus === 'blocked'
+                          ? 'برای شنیدن، پخش را بزن'
+                          : soundPaused
+                            ? 'متوقف شده'
+                            : soundMuted
+                              ? 'بی‌صدا'
+                              : activeTrackIds
+                                  .slice(0, 2)
+                                  .map((id) => SOUND_TRACKS.find((t) => t.id === id)?.title)
+                                  .filter(Boolean)
+                                  .join(' · ')}
                     </p>
+                    {activeTrackIds.length > 2 && isPlayingNow && (
+                      <span className="text-[11px] font-bold text-[#14635C] dark:text-[#78C6B7] shrink-0">
+                        +{toPersianDigits(activeTrackIds.length - 2)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 mt-1.5">
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round((soundMuted ? 0 : soundMasterVolume) * 100)}
+                      onChange={(e) => onMasterVolumeChange(Number(e.target.value) / 100)}
+                      aria-label="صدای کل"
+                      className="sokoon-slider flex-1"
+                    />
+                    <span className="text-[11px] font-bold tabular-nums w-8 text-left text-[#14635C] dark:text-[#78C6B7]">
+                      {toPersianDigits(Math.round((soundMuted ? 0 : soundMasterVolume) * 100))}٪
+                    </span>
                   </div>
                 </div>
 
-                {/* Master volume & actions */}
-                <div className="flex flex-wrap items-center gap-3 lg:min-w-[300px]">
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowSleepPicker((v) => !v)}
+                    aria-label="تایمر خواب"
+                    className={`flex h-9 px-2.5 items-center justify-center gap-1 rounded-xl text-xs font-bold cursor-pointer tabular-nums ${
+                      sleepMinutesLeft !== null || showSleepPicker
+                        ? 'bg-[#FBF2E1] dark:bg-[#2B2316] text-[#9E6A1C] dark:text-[#E3BE7A]'
+                        : 'bg-[#F2EBE0] dark:bg-[#202D2A] text-[#5C5347] dark:text-[#B6C2BC]'
+                    }`}
+                  >
+                    <Timer className="h-4 w-4" />
+                    {sleepMinutesLeft !== null && <span>{toPersianDigits(sleepMinutesLeft)}</span>}
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -725,27 +690,10 @@ export function CalmView({
                       onToggleMute();
                     }}
                     aria-label={soundMuted ? 'وصل صدا' : 'بی‌صدا'}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F4F6F4] dark:bg-[#1B2925] text-[#14534A] dark:text-[#75C2B2] cursor-pointer"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F2EBE0] dark:bg-[#202D2A] text-[#5C5347] dark:text-[#B6C2BC] cursor-pointer"
                   >
-                    {soundMuted ? <VolumeX className="h-4.5 w-4.5" /> : <Volume2 className="h-4.5 w-4.5" />}
+                    {soundMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
                   </button>
-                  <div className="flex-1 min-w-[140px] flex items-center gap-2.5">
-                    <span className="text-[11px] font-semibold text-[#52605C] dark:text-[#9EB0AA] whitespace-nowrap">
-                      صدای کل
-                    </span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={Math.round((soundMuted ? 0 : soundMasterVolume) * 100)}
-                      onChange={(e) => onMasterVolumeChange(Number(e.target.value) / 100)}
-                      aria-label="شدت صدای کل"
-                      className="sokoon-slider flex-1"
-                    />
-                    <span className="text-xs font-bold tabular-nums w-9 text-left text-[#14534A] dark:text-[#75C2B2]">
-                      {toPersianDigits(Math.round((soundMuted ? 0 : soundMasterVolume) * 100))}٪
-                    </span>
-                  </div>
                   {hasActive && (
                     <button
                       type="button"
@@ -753,110 +701,112 @@ export function CalmView({
                         triggerHaptic('soft');
                         onStopAllSounds();
                       }}
-                      className="min-h-[40px] px-3.5 rounded-xl bg-[#FCECE9] dark:bg-[#311F1C] text-[#B84237] dark:text-[#E1988E] text-xs font-bold cursor-pointer"
+                      aria-label="قطع همه"
+                      className="flex h-9 px-2.5 items-center justify-center rounded-xl bg-[#FCECE9] dark:bg-[#311F1C] text-[#B84237] dark:text-[#E1988E] text-[11px] font-bold cursor-pointer"
                     >
-                      قطع همه
+                      قطع
                     </button>
                   )}
                 </div>
               </div>
 
-              {/* Presets + Sleep Timer */}
-              <div className="pt-4 border-t border-[#DFE6E1] dark:border-[#23332F] flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-bold text-[#17211F] dark:text-[#EEF2F0] ml-1">
-                    ترکیب آماده:
+              {/* Collapsible sleep timer row */}
+              {showSleepPicker && (
+                <div className="flex items-center gap-1.5 pt-2.5 border-t border-[#EDE6DA] dark:border-[#243430] overflow-x-auto no-scrollbar animate-enter">
+                  <span className="text-[11px] font-semibold text-[#7A6F61] dark:text-[#8B9992] whitespace-nowrap ml-1">
+                    خاموشی خودکار:
                   </span>
-                  {SOUND_PRESET_MIXES.map((mix) => (
+                  {[null, 15, 30, 45, 60].map((m) => (
                     <button
-                      key={mix.id}
-                      type="button"
-                      onClick={() => {
-                        triggerHaptic('light');
-                        onApplyMix(mix.volumes);
-                      }}
-                      className="min-h-[38px] px-3.5 rounded-xl bg-[#E3F4F0] dark:bg-[#19302B] text-xs font-semibold text-[#0F6B5C] dark:text-[#75C2B2] hover:bg-[#D1EBE4] cursor-pointer transition-colors"
-                    >
-                      {mix.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <Timer className="h-4 w-4 text-[#6E7D79]" />
-                  <span className="text-xs text-[#6E7D79]">تایمر خواب:</span>
-                  {[15, 30, 45, 60].map((m) => (
-                    <button
-                      key={m}
+                      key={m ?? 'off'}
                       type="button"
                       onClick={() => {
                         triggerHaptic('select');
-                        onSetSleepTimer(sleepMinutesLeft === m ? null : m);
+                        onSetSleepTimer(m);
+                        setShowSleepPicker(false);
                       }}
-                      className={`min-h-[36px] px-3 rounded-lg text-xs tabular-nums cursor-pointer ${
+                      className={`min-h-[34px] px-3 rounded-lg text-xs tabular-nums whitespace-nowrap cursor-pointer ${
                         sleepMinutesLeft === m
-                          ? 'bg-[#0F6B5C] dark:bg-[#75C2B2] text-white dark:text-[#0C1311] font-semibold'
-                          : 'bg-[#F4F6F4] dark:bg-[#1B2925] text-[#52605C] dark:text-[#9EB0AA]'
+                          ? 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716] font-bold'
+                          : 'bg-[#F2EBE0] dark:bg-[#202D2A] text-[#5C5347] dark:text-[#B6C2BC]'
                       }`}
                     >
-                      {toPersianDigits(m)} دقیقه
+                      {m === null ? 'خاموش' : `${toPersianDigits(m)} دق`}
                     </button>
                   ))}
                 </div>
-              </div>
+              )}
 
-              {/* Save / load custom mixes */}
-              <div className="pt-3 border-t border-[#DFE6E1] dark:border-[#23332F] flex flex-col sm:flex-row sm:items-center gap-2.5">
-                {hasActive && (
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={newMixName}
-                      onChange={(e) => setNewMixName(e.target.value)}
-                      placeholder="نام ترکیب دلخواه (مثلاً شب آرام)"
-                      className="min-h-[38px] flex-1 sm:w-52 rounded-xl border border-[#DFE6E1] dark:border-[#23332F] bg-[#F4F6F4] dark:bg-[#0C1311] px-3 text-xs"
-                    />
+              {/* One-line scrollable preset mixes + optional custom save toggle */}
+              <div className="flex items-center gap-1.5 pt-2.5 border-t border-[#EDE6DA] dark:border-[#243430] overflow-x-auto no-scrollbar">
+                {SOUND_PRESET_MIXES.map((mix) => (
+                  <button
+                    key={mix.id}
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('light');
+                      onApplyMix(mix.volumes);
+                    }}
+                    className="min-h-[34px] px-3 rounded-xl bg-[#E2F1EE] dark:bg-[#1B332E] text-xs font-semibold text-[#14635C] dark:text-[#78C6B7] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {mix.label}
+                  </button>
+                ))}
+                {customMixes.map((cm) => (
+                  <span
+                    key={cm.id}
+                    className="inline-flex items-center rounded-xl bg-[#F2EBE0] dark:bg-[#202D2A] shrink-0 overflow-hidden"
+                  >
                     <button
                       type="button"
-                      onClick={handleSaveCurrentMix}
-                      className="min-h-[38px] px-3.5 rounded-xl bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#0C1311] text-xs font-bold cursor-pointer whitespace-nowrap"
+                      onClick={() => onApplyMix(cm.volumes)}
+                      className="min-h-[34px] px-3 text-xs font-semibold text-[#221F1A] dark:text-[#F4EFE6] whitespace-nowrap cursor-pointer"
                     >
-                      ذخیره ترکیب
+                      {cm.label}
                     </button>
-                  </div>
-                )}
-                {customMixes.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-semibold text-[#6E7D79] ml-1">ترکیب‌های من:</span>
-                    {customMixes.map((cm) => (
-                      <div
-                        key={cm.id}
-                        className="inline-flex items-center rounded-xl bg-[#F4F6F4] dark:bg-[#1B2925] overflow-hidden"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onApplyMix(cm.volumes)}
-                          className="min-h-[34px] px-3 text-xs font-semibold text-[#14534A] dark:text-[#75C2B2] cursor-pointer"
-                        >
-                          {cm.label}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setCustomMixes((prev) => prev.filter((x) => x.id !== cm.id))}
-                          aria-label={`حذف ${cm.label}`}
-                          className="px-2 min-h-[34px] text-[#9E473C] cursor-pointer"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
+                    <button
+                      type="button"
+                      onClick={() => setCustomMixes((prev) => prev.filter((x) => x.id !== cm.id))}
+                      aria-label={`حذف ${cm.label}`}
+                      className="px-1.5 min-h-[34px] text-[#B84237] cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+                {hasActive && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSaveMix((v) => !v)}
+                    className="min-h-[34px] px-3 rounded-xl border border-dashed border-[#14635C]/45 dark:border-[#78C6B7]/45 text-[11px] font-bold text-[#14635C] dark:text-[#78C6B7] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    + ذخیره ترکیب
+                  </button>
                 )}
               </div>
+
+              {showSaveMix && hasActive && (
+                <div className="flex gap-2 pt-2 animate-enter">
+                  <input
+                    type="text"
+                    value={newMixName}
+                    onChange={(e) => setNewMixName(e.target.value)}
+                    placeholder="نام ترکیب (مثلاً: شب آرام)"
+                    className="flex-1 min-h-[40px] rounded-xl border border-[#E4DACA] dark:border-[#2A3B37] bg-[#FAF6F0] dark:bg-[#101716] px-3 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveCurrentMix}
+                    className="min-h-[40px] px-4 rounded-xl bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716] text-xs font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    ذخیره
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* Individual Track Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Compact 2-col Mobile / 4-col Desktop Sound Cards */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
               {SOUND_TRACKS.map((track) => {
                 const vol = soundVolumes[track.id] || 0;
                 const active = vol > 0;
@@ -865,10 +815,10 @@ export function CalmView({
                 return (
                   <div
                     key={track.id}
-                    className={`rounded-2xl overflow-hidden border transition-all bg-white dark:bg-[#141F1C] ${
+                    className={`rounded-2xl overflow-hidden border transition-colors bg-[#FFFDF9] dark:bg-[#182220] ${
                       active
-                        ? 'border-[#14635C] dark:border-[#78C6B7] shadow-sm'
-                        : 'border-[#DFE6E1] dark:border-[#23332F]'
+                        ? 'border-[#14635C] dark:border-[#78C6B7]'
+                        : 'border-[#E4DACA] dark:border-[#2A3B37]'
                     }`}
                   >
                     <button
@@ -877,7 +827,7 @@ export function CalmView({
                         triggerHaptic('light');
                         onVolumeChange(track.id, active ? 0 : 0.6);
                       }}
-                      className="relative w-full h-32 block overflow-hidden cursor-pointer text-right"
+                      className="relative w-full h-24 sm:h-28 block overflow-hidden cursor-pointer text-right"
                     >
                       {showImg ? (
                         <img
@@ -894,42 +844,31 @@ export function CalmView({
                       )}
                       <div className="absolute inset-0 bg-gradient-to-t from-black/78 via-black/28 to-transparent" />
                       <span
-                        className={`absolute top-2.5 left-2.5 flex h-9 w-9 items-center justify-center rounded-xl backdrop-blur-sm transition-colors ${
-                          active
-                            ? 'bg-[#14635C] text-white'
-                            : 'bg-black/40 text-white/90'
+                        className={`absolute top-2 left-2 flex h-8 w-8 items-center justify-center rounded-xl backdrop-blur-sm ${
+                          active ? 'bg-[#14635C] text-white' : 'bg-black/40 text-white/90'
                         }`}
                       >
                         {playingTrack ? (
-                          <Pause className="h-4 w-4 fill-current" />
+                          <Pause className="h-3.5 w-3.5 fill-current" />
                         ) : (
-                          <Play className="h-4 w-4 fill-current mr-0.5" />
+                          <Play className="h-3.5 w-3.5 fill-current mr-0.5" />
                         )}
                       </span>
-                      <div className="relative h-full p-3.5 flex flex-col justify-end text-white">
-                        <div className="flex items-center justify-between gap-2">
-                          <p className="text-sm font-bold">{track.title}</p>
+                      <div className="relative h-full p-2.5 sm:p-3 flex flex-col justify-end text-white">
+                        <div className="flex items-center justify-between gap-1">
+                          <p className="text-xs sm:text-sm font-bold truncate">{track.title}</p>
                           {playingTrack && (
-                            <span className="inline-flex items-end gap-[2px] h-3" aria-hidden="true">
-                              <span className="w-[2.5px] h-full rounded-full bg-white animate-eq-1" />
-                              <span className="w-[2.5px] h-full rounded-full bg-white animate-eq-2" />
-                              <span className="w-[2.5px] h-full rounded-full bg-white animate-eq-3" />
+                            <span className="inline-flex items-end gap-[2px] h-3 shrink-0" aria-hidden="true">
+                              <span className="w-[2px] h-full rounded-full bg-white animate-eq-1" />
+                              <span className="w-[2px] h-full rounded-full bg-white animate-eq-2" />
+                              <span className="w-[2px] h-full rounded-full bg-white animate-eq-3" />
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-white/85 line-clamp-1">{track.subtitle}</p>
                       </div>
                     </button>
 
-                    <div className="p-3 flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onVolumeChange(track.id, Math.max(0, Math.round((vol - 0.1) * 100) / 100))}
-                        aria-label={`کم کردن صدای ${track.title}`}
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#F4F6F4] dark:bg-[#1B2925] text-[#52605C] dark:text-[#9EB0AA] cursor-pointer"
-                      >
-                        <Minus className="h-3.5 w-3.5" />
-                      </button>
+                    <div className="px-2.5 py-2 flex items-center gap-2">
                       <input
                         type="range"
                         min={0}
@@ -939,15 +878,7 @@ export function CalmView({
                         aria-label={`شدت صدای ${track.title}`}
                         className="sokoon-slider flex-1"
                       />
-                      <button
-                        type="button"
-                        onClick={() => onVolumeChange(track.id, Math.min(1, Math.round((vol + 0.1) * 100) / 100))}
-                        aria-label={`زیاد کردن صدای ${track.title}`}
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#F4F6F4] dark:bg-[#1B2925] text-[#52605C] dark:text-[#9EB0AA] cursor-pointer"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                      </button>
-                      <span className="text-[11px] font-semibold text-[#52605C] dark:text-[#9EB0AA] tabular-nums w-8 text-left">
+                      <span className="text-[11px] font-bold text-[#7A6F61] dark:text-[#8B9992] tabular-nums w-8 text-left">
                         {toPersianDigits(Math.round(vol * 100))}٪
                       </span>
                     </div>
@@ -959,394 +890,183 @@ export function CalmView({
         );
       })()}
 
+      {/* ==================== TAB 3: QUICK COPING (5-4-3-2-1 INCLUDED IN QUICK METHODS) ==================== */}
       {subTab === 'coping' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-5 sanctuary-surface rounded-3xl p-5 sm:p-6 space-y-3">
-            <h2 className="text-base font-bold text-[#17211F] dark:text-[#EEF2F0]">
-              تمرین حسی ۵-۴-۳-۲-۱ (برای آرام شدن سریع)
-            </h2>
-            <p className="text-xs text-[#6E7D79] dark:text-[#849690] leading-relaxed">
-              وقتی اضطراب زیاد می‌شود، هر مورد را پیدا کن و رویش بزن تا حواست آرام‌تر شود.
-            </p>
-            <div className="space-y-2 pt-2">
-              {GROUNDING_STEPS.map((st, idx) => {
-                const done = checkedGround.includes(idx);
-                return (
-                  <button
-                    key={st.count}
-                    type="button"
-                    onClick={() =>
-                      setCheckedGround((prev) =>
-                        prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx],
-                      )
-                    }
-                    className={`w-full text-right flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors ${
-                      done
-                        ? 'bg-[#E3F4F0] dark:bg-[#19302B] border-[#0F6B5C]/35'
-                        : 'bg-[#F4F6F4] dark:bg-[#1B2925] border-transparent'
-                    }`}
-                  >
-                    <span className="text-base font-bold text-[#0F6B5C] dark:text-[#75C2B2] tabular-nums">
-                      {toPersianDigits(st.count)}
-                    </span>
-                    <div className={done ? 'line-through opacity-70' : ''}>
-                      <p className="text-xs font-bold text-[#17211F] dark:text-[#EEF2F0]">
-                        {st.sense}
-                      </p>
-                      <p className="text-xs text-[#52605C] dark:text-[#9EB0AA] mt-0.5">
-                        {st.prompt}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="pt-4 border-t border-[#DFE6E1] dark:border-[#23332F] space-y-2.5">
-              <h3 className="text-sm font-bold text-[#17211F] dark:text-[#EEF2F0]">
-                چک‌لیست ۲ دقیقه‌ای بازگشت به بدن
-              </h3>
-              <p className="text-xs text-[#6E7D79] dark:text-[#849690]">
-                وقتی ذهن شلوغ است، این ۴ کار ساده تنش بدن را سریع‌تر پایین می‌آورد:
-              </p>
-              {[
-                'شانه‌ها را بالا بیاور، ۳ ثانیه نگه دار و آرام پایین بینداز.',
-                'فک و زبان را رها کن؛ دندان‌ها را از هم فاصله بده.',
-                'کف هر دو پا را محکم روی زمین حس کن.',
-                'یک جرعه آب خنک بنوش یا دست‌هایت را با آب سرد بشوی.',
-              ].map((step, idx) => {
-                const done = checkedBody.includes(idx);
-                return (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() =>
-                      setCheckedBody((prev) =>
-                        prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx],
-                      )
-                    }
-                    className={`w-full text-right p-3 rounded-xl border text-xs leading-relaxed cursor-pointer transition-colors ${
-                      done
-                        ? 'bg-[#E3F4F0] dark:bg-[#19302B] border-[#0F6B5C]/35 line-through opacity-75'
-                        : 'bg-[#F4F6F4] dark:bg-[#1B2925] border-transparent text-[#17211F] dark:text-[#EEF2F0]'
-                    }`}
-                  >
-                    {toPersianDigits(idx + 1)}. {step}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="lg:col-span-7 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-[#17211F] dark:text-[#EEF2F0]">
-                روش‌های سریع آرام شدن
-              </h2>
+        <div className="space-y-3">
+          <div className="flex items-center justify-center">
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#EFE8DC] dark:bg-[#1A2522]">
               <button
                 type="button"
-                onClick={() => setShowAddCard((s) => !s)}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-4 rounded-xl bg-[#0F6B5C] dark:bg-[#75C2B2] text-white dark:text-[#0C1311] text-xs font-semibold cursor-pointer"
+                onClick={() => setCopingPane('methods')}
+                className={`min-h-[36px] px-4 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                  copingPane === 'methods'
+                    ? 'bg-[#FFFDF9] dark:bg-[#273834] text-[#14635C] dark:text-[#78C6B7]'
+                    : 'text-[#7A6F61] dark:text-[#9EB0AA]'
+                }`}
               >
-                <Plus className="h-4 w-4" />
-                <span>اضافه کردن روش شخصی</span>
+                روش‌های سریع آرام شدن
+              </button>
+              <button
+                type="button"
+                onClick={() => setCopingPane('body')}
+                className={`min-h-[36px] px-4 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                  copingPane === 'body'
+                    ? 'bg-[#FFFDF9] dark:bg-[#273834] text-[#14635C] dark:text-[#78C6B7]'
+                    : 'text-[#7A6F61] dark:text-[#9EB0AA]'
+                }`}
+              >
+                بازگشت به بدن (۲ دقیقه)
               </button>
             </div>
+          </div>
 
-            {showAddCard && (
-              <div className="sanctuary-surface rounded-2xl p-4 space-y-3">
-                <input
-                  type="text"
-                  value={cardTitle}
-                  onChange={(e) => setCardTitle(e.target.value)}
-                  placeholder="مثلاً: نوشیدن چای نعنا"
-                  className="w-full min-h-[44px] rounded-xl border border-[#DFE6E1] dark:border-[#23332F] bg-[#F4F6F4] dark:bg-[#0C1311] px-3 text-sm"
-                />
-                <input
-                  type="text"
-                  value={cardPrompt}
-                  onChange={(e) => setCardPrompt(e.target.value)}
-                  placeholder="کی به درد می‌خورد؟ (اختیاری)"
-                  className="w-full min-h-[44px] rounded-xl border border-[#DFE6E1] dark:border-[#23332F] bg-[#F4F6F4] dark:bg-[#0C1311] px-3 text-sm"
-                />
-                <textarea
-                  rows={2}
-                  value={cardStep}
-                  onChange={(e) => setCardStep(e.target.value)}
-                  placeholder="دقیقاً چکار باید بکنی؟"
-                  className="w-full rounded-xl border border-[#DFE6E1] dark:border-[#23332F] bg-[#F4F6F4] dark:bg-[#0C1311] p-3 text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={handleCreateCard}
-                  className="min-h-[42px] px-5 rounded-xl bg-[#0F6B5C] dark:bg-[#75C2B2] text-white dark:text-[#0C1311] text-xs font-semibold cursor-pointer"
-                >
-                  ذخیره
-                </button>
-              </div>
-            )}
+          {copingPane === 'methods' && (
+            <QuickCalmMethodsSection
+              customCopingCards={customCopingCards}
+              onAddCopingCard={onAddCopingCard}
+              onDeleteCopingCard={onDeleteCopingCard}
+              onJump={onJump}
+            />
+          )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              {allCards.map((card) => (
-                <div key={card.id} className="sanctuary-surface rounded-2xl p-4 space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <p className="text-[11px] text-[#6E7D79] dark:text-[#849690]">
-                        {card.category}
-                      </p>
-                      <h3 className="text-sm font-bold text-[#17211F] dark:text-[#EEF2F0] mt-0.5">
-                        {card.title}
-                      </h3>
-                    </div>
-                    {card.isCustom && (
-                      <button
-                        type="button"
-                        onClick={() => onDeleteCopingCard(card.id)}
-                        aria-label="حذف کارت"
-                        className="p-2 text-[#B84237] hover:bg-[#FCECE9] dark:hover:bg-[#311F1C] rounded-lg cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  <p className="text-xs text-[#6E7D79] dark:text-[#849690]">{card.prompt}</p>
-                  <p className="text-sm text-[#17211F] dark:text-[#EEF2F0] leading-relaxed pt-1 border-t border-[#DFE6E1] dark:border-[#23332F]">
-                    {card.step}
+          {copingPane === 'body' && (
+            <div className="sanctuary-surface rounded-3xl p-4 sm:p-6 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm sm:text-base font-bold text-[#221F1A] dark:text-[#F4EFE6]">
+                    چک‌لیست ۲ دقیقه‌ای بازگشت به بدن
+                  </h2>
+                  <p className="text-xs text-[#7A6F61] dark:text-[#8B9992] mt-0.5">
+                    چهار قدم ساده برای پایین آوردن سریع تنش بدنی
                   </p>
                 </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {subTab === 'stories' && showStories && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-4 space-y-2.5">
-            {SLEEP_STORIES.map((story) => {
-              const active = story.id === activeStoryId;
-              return (
-                <button
-                  key={story.id}
-                  type="button"
-                  onClick={() => {
-                    ambientAudio.stopStory();
-                    setStoryPlaying(false);
-                    setStoryPaused(false);
-                    setStoryParaIdx(-1);
-                    setStoryVoiceNotice('');
-                    setActiveStoryId(story.id);
-                  }}
-                  className={`w-full text-right p-4 rounded-2xl border cursor-pointer transition-colors ${
-                    active
-                      ? 'bg-[#E3F4F0] dark:bg-[#19302B] border-[#0F6B5C]'
-                      : 'sanctuary-surface'
-                  }`}
-                >
-                  <p className="text-sm font-bold text-[#17211F] dark:text-[#EEF2F0]">
-                    {story.title}
-                  </p>
-                  <p className="text-xs text-[#6E7D79] dark:text-[#849690] mt-1">
-                    {story.durationLabel}
-                  </p>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="lg:col-span-8 sanctuary-surface rounded-3xl p-6 sm:p-8 space-y-5">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#DFE6E1] dark:border-[#23332F] pb-4">
-              <div>
-                <h2 className="font-poetic text-2xl font-bold text-[#17211F] dark:text-[#EEF2F0]">
-                  {activeStory.title}
-                </h2>
-                <p className="text-xs text-[#6E7D79] dark:text-[#849690] mt-1">
-                  {activeStory.subtitle}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setStoryFontLarge((l) => !l)}
-                  className="min-h-[38px] px-3 rounded-lg bg-[#EBF0EC] dark:bg-[#1B2925] text-xs font-medium cursor-pointer"
-                >
-                  <BookOpen className="h-3.5 w-3.5 inline ml-1" />
-                  {storyFontLarge ? 'متن عادی' : 'متن درشت'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onApplyMix({[activeStory.recommendedSound]: 0.55})}
-                  className="min-h-[38px] px-3.5 rounded-lg bg-[#0F6B5C] dark:bg-[#75C2B2] text-white dark:text-[#0C1311] text-xs font-semibold cursor-pointer"
-                >
-                  پخش صدای پس‌زمینه
-                </button>
-              </div>
-            </div>
-
-            {/* Full Story Audio Player Bar */}
-            <div className="rounded-2xl bg-[#F4F6F4] dark:bg-[#1B2925] p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic('light');
-                    if (storyPlaying && !storyPaused) {
-                      ambientAudio.pauseStory();
-                      setStoryPaused(true);
-                      return;
-                    }
-                    if (storyPlaying && storyPaused) {
-                      ambientAudio.resumeStory();
-                      setStoryPaused(false);
-                      return;
-                    }
-                    const ok = ambientAudio.playStoryParagraphs(
-                      activeStory.paragraphs,
-                      Math.max(0, storyParaIdx),
-                      storyRate,
-                      {
-                        onIndex: (idx) => setStoryParaIdx(idx),
-                        onEnd: () => {
-                          setStoryPlaying(false);
-                          setStoryPaused(false);
-                          setStoryParaIdx(-1);
-                        },
-                      },
-                    );
-                    if (ok) {
-                      setStoryPlaying(true);
-                      setStoryPaused(false);
-                      setStoryVoiceNotice(
-                        ambientAudio.hasPersianVoice()
-                          ? ''
-                          : 'مرورگر این دستگاه صدای فارسی ندارد؛ صدای پس‌زمینه آرام همچنان فعال است.',
-                      );
-                    } else {
-                      setStoryVoiceNotice('پخش صوتی متن روی این مرورگر پشتیبانی نمی‌شود.');
-                    }
-                  }}
-                  className="min-h-[40px] px-4 rounded-xl bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#0C1311] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  {storyPlaying && !storyPaused ? (
-                    <>
-                      <Pause className="h-4 w-4 fill-current" />
-                      <span>مکث</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="h-4 w-4 fill-current" />
-                      <span>{storyPaused ? 'ادامه پخش' : 'پخش صوتی داستان'}</span>
-                    </>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-bold text-[#14635C] dark:text-[#78C6B7] tabular-nums">
+                    {toPersianDigits(checkedBody.length)}/{toPersianDigits(BODY_RESET_STEPS.length)}
+                  </span>
+                  {checkedBody.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setCheckedBody([])}
+                      aria-label="بازنشانی"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#F2EBE0] dark:bg-[#202D2A] text-[#5C5347] dark:text-[#B6C2BC] cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </button>
                   )}
-                </button>
-
-                {storyPlaying && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      ambientAudio.stopStory();
-                      setStoryPlaying(false);
-                      setStoryPaused(false);
-                      setStoryParaIdx(-1);
-                    }}
-                    className="min-h-[40px] px-3 rounded-xl bg-[#FCECE9] dark:bg-[#311F1C] text-[#B84237] dark:text-[#E1988E] text-xs font-semibold cursor-pointer"
-                  >
-                    توقف
-                  </button>
-                )}
+                </div>
               </div>
 
-              <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-[#6E7D79] ml-1">سرعت:</span>
-                {[0.75, 0.9, 1.0].map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => {
-                      setStoryRate(r);
-                      if (storyPlaying) {
-                        ambientAudio.playStoryParagraphs(
-                          activeStory.paragraphs,
-                          Math.max(0, storyParaIdx),
-                          r,
-                          {
-                            onIndex: (idx) => setStoryParaIdx(idx),
-                            onEnd: () => {
-                              setStoryPlaying(false);
-                              setStoryPaused(false);
-                              setStoryParaIdx(-1);
-                            },
-                          },
+              <div className="h-1.5 rounded-full bg-[#F2EBE0] dark:bg-[#202D2A] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#14635C] dark:bg-[#78C6B7] transition-all duration-300"
+                  style={{width: `${(checkedBody.length / BODY_RESET_STEPS.length) * 100}%`}}
+                />
+              </div>
+
+              <div className="space-y-2 pt-1">
+                {BODY_RESET_STEPS.map((step, idx) => {
+                  const done = checkedBody.includes(idx);
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic('light');
+                        setCheckedBody((prev) =>
+                          prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx],
                         );
-                      }
-                    }}
-                    className={`min-h-[34px] px-2.5 rounded-lg tabular-nums cursor-pointer ${
-                      storyRate === r
-                        ? 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#0C1311] font-bold'
-                        : 'bg-white dark:bg-[#141F1C] text-[#52605C] dark:text-[#9EB0AA]'
-                    }`}
-                  >
-                    {toPersianDigits(r)}×
-                  </button>
-                ))}
+                      }}
+                      className={`w-full min-h-[54px] text-right flex items-center gap-3 p-3.5 rounded-2xl border text-xs sm:text-sm leading-relaxed cursor-pointer transition-colors ${
+                        done
+                          ? 'bg-[#E2F1EE] dark:bg-[#1B332E] border-[#14635C]/30 line-through opacity-70 text-[#221F1A] dark:text-[#F4EFE6]'
+                          : 'bg-[#FAF6F0] dark:bg-[#131C1A] border-[#EDE6DA] dark:border-[#243430] text-[#221F1A] dark:text-[#F4EFE6]'
+                      }`}
+                    >
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#FFFDF9] dark:bg-[#182220] text-xs font-bold text-[#14635C] dark:text-[#78C6B7] tabular-nums">
+                        {done ? <Check className="h-4 w-4" /> : toPersianDigits(idx + 1)}
+                      </span>
+                      <span>{step}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
-
-            {storyVoiceNotice && (
-              <p className="text-xs text-[#9E6A1C] dark:text-[#E3BE7A] bg-[#FBF2E1] dark:bg-[#2B2316] px-3.5 py-2.5 rounded-xl">
-                {storyVoiceNotice}
-              </p>
-            )}
-
-            <div
-              className={`space-y-4 leading-[2.1] text-[#17211F] dark:text-[#E5ECE9] ${
-                storyFontLarge ? 'text-lg' : 'text-[15.5px]'
-              }`}
-            >
-              {activeStory.paragraphs.map((p, i) => (
-                <p
-                  key={i}
-                  onClick={() => setStoryParaIdx(i)}
-                  className={`rounded-xl px-3 py-1.5 transition-colors cursor-pointer ${
-                    storyParaIdx === i
-                      ? 'bg-[#E3F4F0] dark:bg-[#19302B] text-[#0F6B5C] dark:text-[#BFE8DF]'
-                      : ''
-                  }`}
-                >
-                  {p}
-                </p>
-              ))}
-            </div>
-          </div>
+          )}
         </div>
       )}
 
-      {/* Helpful connected flow bar */}
-      <div className="pt-2 border-t border-[#DFE6E1] dark:border-[#23332F] flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs font-medium text-[#6E7D79] dark:text-[#849690]">
-          بعد از آرام شدن، شاید این بخش‌ها به دردت بخورد:
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => onJump('companion', 'chat')}
-            className="min-h-[38px] px-3.5 inline-flex items-center gap-1.5 rounded-xl bg-[#E8F1FA] dark:bg-[#1A2838] text-xs font-semibold text-[#2E5C8A] dark:text-[#98C2EB] cursor-pointer"
-          >
-            <MessageCircleHeart className="h-3.5 w-3.5" />
-            <span>درددل با همراه</span>
-            <ArrowLeft className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => onJump('growth', 'gratitude')}
-            className="min-h-[38px] px-3.5 inline-flex items-center gap-1.5 rounded-xl bg-[#FBF2E1] dark:bg-[#2B2316] text-xs font-semibold text-[#9E6A1C] dark:text-[#E3BE7A] cursor-pointer"
-          >
-            <Heart className="h-3.5 w-3.5" />
-            <span>ثبت شکرگزاری</span>
-            <ArrowLeft className="h-3 w-3" />
-          </button>
+      {/* ==================== TAB 4: FOCUS & COZY GAMES ==================== */}
+      {subTab === 'focus' && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-center">
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#EFE8DC] dark:bg-[#1A2522]">
+              <button
+                type="button"
+                onClick={() => setFocusMode('cozy')}
+                className={`min-h-[36px] px-4 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                  focusMode === 'cozy'
+                    ? 'bg-[#FFFDF9] dark:bg-[#273834] text-[#14635C] dark:text-[#78C6B7]'
+                    : 'text-[#7A6F61] dark:text-[#9EB0AA]'
+                }`}
+              >
+                بازی‌های مراقبت آرام
+              </button>
+              <button
+                type="button"
+                onClick={() => setFocusMode('quick')}
+                className={`min-h-[36px] px-4 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                  focusMode === 'quick'
+                    ? 'bg-[#FFFDF9] dark:bg-[#273834] text-[#14635C] dark:text-[#78C6B7]'
+                    : 'text-[#7A6F61] dark:text-[#9EB0AA]'
+                }`}
+              >
+                تمرین سریع تمرکز
+              </button>
+            </div>
+          </div>
+
+          {focusMode === 'cozy' ? (
+            <CozyGamesView
+              state={state}
+              chimeEnabled={chimeEnabled}
+              onUpdateCozyGames={onUpdateCozyGames}
+              onJump={onJump}
+            />
+          ) : (
+            <QuickFocusGames chimeEnabled={chimeEnabled} onCompleteExercise={onCompleteBreath} />
+          )}
         </div>
-      </div>
+      )}
+
+      {/* ==================== TAB 5: NIGHT STORIES ==================== */}
+      {subTab === 'stories' && showStories && (
+        <NightStoriesSection
+          soundVolumes={soundVolumes}
+          soundPaused={soundPaused}
+          soundMuted={soundMuted}
+          onVolumeChange={onVolumeChange}
+          onApplyMix={onApplyMix}
+        />
+      )}
+
+      <RelatedSectionsBar
+        sectionKey={
+          subTab === 'breath'
+            ? 'calm:breath'
+            : subTab === 'focus'
+              ? 'calm:focus'
+              : subTab === 'sound'
+                ? 'calm:sound'
+                : subTab === 'coping'
+                  ? 'calm:coping'
+                  : 'calm:stories'
+        }
+        onJump={onJump}
+        showCulture={state.settings.modules.culture}
+        showExperts={state.settings.modules.experts}
+        showStories={showStories}
+      />
     </div>
   );
 }

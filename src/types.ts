@@ -1,16 +1,8 @@
 export type NavTab = 'today' | 'companion' | 'calm' | 'growth' | 'culture' | 'manage';
 
-export type MoodId = 'calm' | 'anxious' | 'tired' | 'numb' | 'grateful';
+export type MoodId = string;
 
-export type TriggerTag =
-  | 'کار'
-  | 'خواب'
-  | 'خانواده'
-  | 'خبر'
-  | 'مالی'
-  | 'مطالعه'
-  | 'تنهایی'
-  | 'پیاده‌روی';
+export type TriggerTag = string;
 
 export type LifePathId =
   | 'daily'
@@ -134,6 +126,8 @@ export interface CustomCopingCard {
   prompt: string;
   step: string;
   isCustom?: boolean;
+  linkUrl?: string;
+  internalLinkKey?: string;
 }
 
 export interface AffirmationItem {
@@ -141,6 +135,7 @@ export interface AffirmationItem {
   category: string;
   text: string;
   isCustom?: boolean;
+  createdAt?: string;
 }
 
 export interface HafezPoem {
@@ -166,17 +161,45 @@ export interface EstekharehRecord {
   transactionAdvice: string;
 }
 
+export type EstekharehOutcome =
+  | 'pending'
+  | 'consulted'
+  | 'done'
+  | 'postponed';
+
 export interface EstekharehEntry {
   id: string;
   surah: string;
   ayah: string;
+  arabicSnippet?: string;
+  translation?: string;
   pageNumber: number;
   resultLevel: 'بسیار خوب' | 'خوب' | 'میانه' | 'بد' | 'بسیار بد';
   summary: string;
   marriageAdvice: string;
   transactionAdvice: string;
   intention?: string;
+  note?: string;
+  outcome?: EstekharehOutcome;
+  favorite?: boolean;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export interface HafezFalEntry {
+  id: string;
+  poemId: number;
+  title: string;
+  couplet1: string;
+  couplet2: string;
+  reflection: string;
+  question: string;
+  microAction: string;
+  intention?: string;
+  note?: string;
+  favorite?: boolean;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export type CompanionPersona = 'kind-friend' | 'calm-counselor' | 'wise-elder';
@@ -420,6 +443,18 @@ export interface ModuleVisibility {
   experts: boolean;
 }
 
+export type StorageMode = 'local' | 'server';
+
+export interface UserProfile {
+  displayName: string;
+  email: string;
+  bio: string;
+  avatarColor: 'pine' | 'amber' | 'rose' | 'blue' | 'slate';
+  storageMode: StorageMode;
+  storageKey: string;
+  lastSyncedAt?: string;
+}
+
 export interface AppSettings {
   theme: 'light' | 'dark';
   largeText: boolean;
@@ -440,10 +475,16 @@ export interface AppSettings {
   morningReminderTime: string;
   breathReminderEnabled: boolean;
   breathIntervalHours: number;
+  gratitudeReminderEnabled: boolean;
+  gratitudeReminderTime: string;
+  gratitudeBrowserNotify: boolean;
+  gratitudeReminderLastDate: string;
+  gratitudeReminderSnoozeUntil: number;
   medicationLabel: string;
   medicationTime: string;
   medicationTakenDate: string;
   companionPrefs?: CompanionPreferences;
+  profile?: UserProfile;
   modules: ModuleVisibility;
 }
 
@@ -480,6 +521,7 @@ export interface AppState {
   discoveryResults: SelfDiscoveryResult[];
   chat: ChatMessage[];
   estekharehHistory: EstekharehEntry[];
+  hafezHistory?: HafezFalEntry[];
   customCopingCards: CustomCopingCard[];
   customAffirmations: AffirmationItem[];
   favoriteAffirmationIds: string[];

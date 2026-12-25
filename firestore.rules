@@ -1,0 +1,257 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && request.auth.token.email == 'bulbal1370@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidRole(role) {
+      return role is string && (role == 'user' || role == 'admin');
+    }
+
+    function isValidStatus(status) {
+      return status is string && (status == 'active' || status == 'suspended');
+    }
+
+    function isValidStoragePref(pref) {
+      return pref is string && (pref == 'local' || pref == 'server');
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'role',
+          'status',
+          'createdAt',
+          'updatedAt',
+          'lastLoginAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'role',
+          'status',
+          'storagePreference',
+          'createdAt',
+          'updatedAt',
+          'lastLoginAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
+        isValidRole(data.role) &&
+        isValidStatus(data.status) &&
+        (!('storagePreference' in data) || isValidStoragePref(data.storagePreference)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.lastLoginAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        isValidId(data.grantedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditAction(action) {
+      return action is string && (
+        action == 'promote_admin' ||
+        action == 'demote_admin' ||
+        action == 'suspend_user' ||
+        action == 'activate_user' ||
+        action == 'delete_user'
+      );
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'actorUid',
+          'actorEmail',
+          'action',
+          'targetUid',
+          'targetEmail',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'actorUid',
+          'actorEmail',
+          'action',
+          'targetUid',
+          'targetEmail',
+          'createdAt'
+        ]) &&
+        isValidId(data.actorUid) &&
+        data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160 &&
+        isValidAuditAction(data.action) &&
+        isValidId(data.targetUid) &&
+        data.targetEmail is string && data.targetEmail.size() >= 3 && data.targetEmail.size() <= 160 &&
+        data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      // PII isolated strictly to owner or verified admin
+      allow get: if isSignedIn() && isValidId(userId) && (
+        request.auth.uid == userId || isAdmin()
+      );
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        request.auth.uid == userId &&
+        incoming().uid == userId &&
+        incoming().email == request.auth.token.email &&
+        incoming().status == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().lastLoginAt == request.time &&
+        (
+          incoming().role == 'user' ||
+          (isBootstrapAdmin() && incoming().role == 'admin')
+        );
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Tier 1: Verified admin managing user metadata, status, or role (atomically synced with /admins)
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'role',
+              'status',
+              'storagePreference',
+              'updatedAt'
+            ]) &&
+            (
+              // Prevent demoting or suspending self or bootstrap admin
+              (
+                incoming().role == existing().role &&
+                (
+                  incoming().status == existing().status ||
+                  (userId != request.auth.uid && existing().email != 'bulbal1370@gmail.com')
+                )
+              ) ||
+              (
+                incoming().role == 'admin' &&
+                existsAfter(/databases/$(database)/documents/admins/$(userId))
+              ) ||
+              (
+                incoming().role == 'user' &&
+                userId != request.auth.uid &&
+                existing().email != 'bulbal1370@gmail.com' &&
+                !existsAfter(/databases/$(database)/documents/admins/$(userId))
+              )
+            )
+          ) ||
+          // Tier 2: Active owner updating own non-privileged profile fields
+          (
+            request.auth.uid == userId &&
+            existing().status == 'active' &&
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'photoURL',
+              'storagePreference',
+              'lastLoginAt',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() &&
+        isValidId(userId) &&
+        userId != request.auth.uid &&
+        existing().email != 'bulbal1370@gmail.com' &&
+        !existsAfter(/databases/$(database)/documents/admins/$(userId));
+    }
+
+    match /admins/{adminUid} {
+      // Owner can verify their own admin doc; admins can read all admin docs
+      allow get: if isSignedIn() && isValidId(adminUid) && (
+        request.auth.uid == adminUid || isAdmin()
+      );
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(adminUid) &&
+        isValidAdminRecord(incoming()) &&
+        incoming().uid == adminUid &&
+        incoming().grantedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/users/$(adminUid)) &&
+        getAfter(/databases/$(database)/documents/users/$(adminUid)).data.role == 'admin';
+
+      allow update: if false;
+
+      allow delete: if isAdmin() &&
+        isValidId(adminUid) &&
+        adminUid != request.auth.uid &&
+        existing().email != 'bulbal1370@gmail.com' &&
+        (
+          !existsAfter(/databases/$(database)/documents/users/$(adminUid)) ||
+          getAfter(/databases/$(database)/documents/users/$(adminUid)).data.role == 'user'
+        );
+    }
+
+    match /admin_audit/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(logId) &&
+        isValidAuditLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().actorEmail == request.auth.token.email &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

@@ -50,7 +50,7 @@ export function MiniSoundBar({
 
   return (
     <div
-      className="fixed bottom-[76px] md:bottom-5 inset-x-3 md:inset-x-auto md:left-6 z-30 flex justify-center md:justify-start pointer-events-none"
+      className="hidden md:flex fixed bottom-5 left-6 z-30 justify-start pointer-events-none"
       style={{paddingBottom: 'var(--eitaa-safe-bottom, 0px)'}}
     >
       <div className="pointer-events-auto flex items-center gap-2.5 sm:gap-3 rounded-2xl border border-[#DFE6E1] dark:border-[#23332F] bg-white/95 dark:bg-[#141F1C]/95 backdrop-blur-md px-3 py-2 shadow-[0_10px_28px_-12px_rgba(20,33,31,0.3)] max-w-full">

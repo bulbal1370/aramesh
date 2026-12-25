@@ -40,6 +40,24 @@ export function formatPersianTime(iso: string): string {
   }
 }
 
+export function formatPersianDateTime(iso: string): string {
+  try {
+    const date = new Date(iso);
+    const datePart = new Intl.DateTimeFormat('fa-IR', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    }).format(date);
+    const timePart = new Intl.DateTimeFormat('fa-IR', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(date);
+    return `${datePart} · ساعت ${timePart}`;
+  } catch {
+    return iso;
+  }
+}
+
 export function createId(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -68,6 +86,21 @@ export const DEFAULT_COMPANION_PREFS = {
   defaultMode: 'default' as const,
 };
 
+export function createSyncCode(): string {
+  const part = () => Math.random().toString(36).slice(2, 6);
+  return `arm-${part()}-${part()}-${part()}`;
+}
+
+export const DEFAULT_USER_PROFILE = {
+  displayName: '',
+  email: '',
+  bio: '',
+  avatarColor: 'pine' as const,
+  storageMode: 'local' as const,
+  storageKey: '',
+  lastSyncedAt: '',
+};
+
 export const DEFAULT_APP_STATE: AppState = {
   moods: [],
   sleep: [],
@@ -83,6 +116,7 @@ export const DEFAULT_APP_STATE: AppState = {
   discoveryResults: [],
   chat: [],
   estekharehHistory: [],
+  hafezHistory: [],
   customCopingCards: [],
   customAffirmations: [],
   favoriteAffirmationIds: [],
@@ -141,10 +175,16 @@ export const DEFAULT_APP_STATE: AppState = {
     morningReminderTime: '08:30',
     breathReminderEnabled: false,
     breathIntervalHours: 3,
+    gratitudeReminderEnabled: false,
+    gratitudeReminderTime: '21:00',
+    gratitudeBrowserNotify: false,
+    gratitudeReminderLastDate: '',
+    gratitudeReminderSnoozeUntil: 0,
     medicationLabel: 'ویتامین یا داروی روزانه',
     medicationTime: '21:00',
     medicationTakenDate: '',
     companionPrefs: DEFAULT_COMPANION_PREFS,
+    profile: DEFAULT_USER_PROFILE,
     modules: {
       culture: true,
       pet: true,
@@ -166,6 +206,7 @@ export function loadAppState(): AppState {
     return {
       ...DEFAULT_APP_STATE,
       ...parsed,
+      hafezHistory: Array.isArray(parsed.hafezHistory) ? parsed.hafezHistory : [],
       pet: {
         ...DEFAULT_APP_STATE.pet,
         ...(parsed.pet || {}),
@@ -184,6 +225,10 @@ export function loadAppState(): AppState {
         companionPrefs: {
           ...DEFAULT_COMPANION_PREFS,
           ...(parsed.settings?.companionPrefs || {}),
+        },
+        profile: {
+          ...DEFAULT_USER_PROFILE,
+          ...(parsed.settings?.profile || {}),
         },
         modules: {
           ...DEFAULT_APP_STATE.settings.modules,

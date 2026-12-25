@@ -7,12 +7,13 @@ import {
   Check,
   Compass,
   Feather,
+  FileText,
+  FlaskConical,
   Flower2,
   GraduationCap,
   Heart,
   MessageCircleHeart,
   Moon,
-  ShieldCheck,
   Stethoscope,
   Trash2,
   Users,
@@ -20,17 +21,16 @@ import {
 } from 'lucide-react';
 import {
   COMMUNITY_QA,
-  GAD7_QUESTIONS,
   GUIDED_COURSES,
-  MOOD_OPTIONS,
-  PHQ9_QUESTIONS,
   RELATIONSHIP_GUIDES,
-  SCREENER_OPTIONS,
-  SELF_DISCOVERY_QUIZZES,
   SEVEN_DAY_PLANS,
 } from '../data/content';
 import {triggerHaptic} from '../lib/eitaaSdk';
-import {buildLocalCbtReframe} from '../lib/localCompanion';
+import {
+  getMoodCategoryById,
+  getMoodToneClasses,
+  useMoodCatalog,
+} from '../lib/moodStore';
 import {
   calculateSleepHours,
   createId,
@@ -39,12 +39,14 @@ import {
   toPersianDigits,
 } from '../lib/storage';
 import type {
+  AppSettings,
   AppState,
   BookingRequest,
   CbtEntry,
   DiaryEntry,
   FutureLetter,
   GoodThingEntry,
+  MoodEntry,
   MoodId,
   NavTab,
   ScreeningRecord,
@@ -53,16 +55,22 @@ import type {
   WellnessPlanKind,
   WorryItem,
 } from '../types';
-import {LifeStressTools} from './LifeStressTools';
+import {GratitudeReminderCard} from './GratitudeReminderCard';
+import {MindWorryStudio} from './MindWorryStudio';
 import {MonthlyMoodSleepChart} from './MonthlyMoodSleepChart';
+import {MonthlyWellnessReport} from './MonthlyWellnessReport';
 import {MoodTrendChart} from './MoodTrendChart';
 import {PeaceGardenAndLetters} from './PeaceGardenAndLetters';
 import {PsychologistsSection} from './PsychologistsSection';
+import {PsychTestSuite} from './PsychTestSuite';
+import {RelatedSectionsBar} from './RelatedSectionsBar';
 import {SkillsClub} from './SkillsClub';
+import {SleepQualityChart} from './SleepQualityChart';
 
 interface GrowthViewProps {
   state: AppState;
   initialSubTab?: string;
+  onUpdateMood: (id: string, patch: Partial<Pick<MoodEntry, 'mood' | 'trigger' | 'note'>>) => void;
   onDeleteMood: (id: string) => void;
   onAddSleep: (entry: SleepEntry) => void;
   onDeleteSleep: (id: string) => void;
@@ -71,8 +79,10 @@ interface GrowthViewProps {
   onAddGratitude: (entry: GoodThingEntry) => void;
   onDeleteGratitude: (id: string) => void;
   onAddWorry: (item: WorryItem) => void;
+  onUpdateWorry: (id: string, patch: Partial<Pick<WorryItem, 'text' | 'bucket' | 'nextStep' | 'resolved'>>) => void;
   onToggleWorryResolved: (id: string) => void;
   onDeleteWorry: (id: string) => void;
+  onClearResolvedWorries: () => void;
   onChangeWorryTime: (time: string) => void;
   onToggleSkill: (skillId: string) => void;
   onToggleGriefStep: (step: number) => void;
@@ -80,6 +90,8 @@ interface GrowthViewProps {
   onOpenLetter: (id: string) => void;
   onDeleteLetter: (id: string) => void;
   onAddCbt: (entry: CbtEntry) => void;
+  onUpdateCbt: (id: string, patch: Partial<Omit<CbtEntry, 'id' | 'createdAt'>>) => void;
+  onDeleteCbt: (id: string) => void;
   onAddScreening: (record: ScreeningRecord) => void;
   onAddDiscovery: (result: SelfDiscoveryResult) => void;
   onStartPlan: (kind: WellnessPlanKind, sourceLabel: string) => void;
@@ -87,10 +99,12 @@ interface GrowthViewProps {
   onToggleCourseDay: (courseId: string, day: number) => void;
   onAddBooking: (booking: BookingRequest) => void;
   onCancelBooking: (id: string) => void;
-  onJump: (tab: NavTab, subTab?: string) => void;
+  onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onPreviewGratitudeReminder: () => void;
+  onJump: (tab: NavTab, subTab?: string, preset?: string) => void;
 }
 
-type PillarId = 'mood' | 'journal' | 'worry' | 'learn' | 'experts';
+type PillarId = 'mood' | 'journal' | 'worry' | 'tests' | 'learn' | 'experts';
 
 const GOOD_FEELING_TAGS = [
   'آرامش',
@@ -101,45 +115,37 @@ const GOOD_FEELING_TAGS = [
   'سلامتی',
 ];
 
-function getSeverity(type: 'GAD-7' | 'PHQ-9', score: number): string {
-  if (type === 'GAD-7') {
-    if (score <= 4) return 'سطح آرام و پایین';
-    if (score <= 9) return 'اضطراب خفیف';
-    if (score <= 14) return 'اضطراب متوسط — خوب است بیشتر مراقب خودت باشی';
-    return 'اضطراب بالا — گفت‌وگو با یک متخصص کمکت می‌کند';
-  }
-  if (score <= 4) return 'حال متعادل و آرام';
-  if (score <= 9) return 'بی‌حوصلگی خفیف';
-  if (score <= 14) return 'نیاز به مراقبت و توجه بیشتر';
-  return 'خوب است با یک متخصص صحبت کنی';
-}
-
 const PILLAR_INTRO: Record<PillarId, {title: string; subtitle: string}> = {
   mood: {
-    title: 'حال و خواب',
-    subtitle: 'فقط وضعیت روزانه و خواب شبانه‌ات را ثبت کن و ارتباط میان این دو را آرام و روشن ببین.',
+    title: 'حال، خواب و گزارش ماهانه',
+    subtitle: 'وضعیت روزانه و کیفیت استراحت را ثبت کن و خروجی مقایسه‌ای ماهانه را برای مرور یا ارائه به مشاور بگیر.',
   },
   journal: {
-    title: 'نوشتن شخصی',
-    subtitle: 'جایی خصوصی برای یادداشت روزانه، قدردانی از لحظه‌های ساده و نامه‌هایی که فقط برای خودت می‌نویسی.',
+    title: 'نوشتن شخصی و شکرگزاری',
+    subtitle: 'فضایی خصوصی برای دفترچه روزانه، شکرگزاری‌های هر روز و نامه‌هایی که فقط برای خودت می‌نویسی.',
   },
   worry: {
-    title: 'ذهن و نگرانی‌ها',
-    subtitle: 'دغدغه‌های مالی، فکری و روزمره را روی کاغذ بیاور تا معلوم شود چه چیزی دست توست و چه چیزی را می‌توان به وقتش سپرد.',
+    title: 'ذهن، نگرانی و فکرسنج',
+    subtitle: 'نگرانی‌ها را از هم جدا کن، سهم قابل کنترل را ببین و فکرهای سنگین را با ابزار CBT متعادل کن.',
+  },
+  tests: {
+    title: 'آزمون‌های تخصصی روان‌شناسی',
+    subtitle: 'مجموعه‌ی ۱۱ آزمون دسته‌بندی‌شده همراه با نمره‌گذاری دقیق، نمودار روند و تحلیل کاربردی.',
   },
   learn: {
-    title: 'مسیر و شناخت',
-    subtitle: 'ارزیابی ساده حال روحی، برنامه‌های هفت‌روزه، مهارت‌های زندگی و باغچه‌ای که با حوصله رشد می‌کند.',
+    title: 'برنامه‌ها، مهارت‌ها و باغچه',
+    subtitle: 'برنامه‌های ۷ روزه، دوره‌های کوتاه، مهارت‌های کاربردی و باغچه آرامش در یک مسیر منظم.',
   },
   experts: {
-    title: 'مشاوران و روابط',
-    subtitle: 'در کنار مراقبت‌های روزانه، کمک گرفتن از یک متخصص مطمئن نشانه‌ی احترام به خودت است.',
+    title: 'مشاوران و راهنمای روابط',
+    subtitle: 'در کنار مراقبت‌های روزانه، کمک گرفتن از متخصص مطمئن و مرور راهنمای روابط آرامش‌بخش است.',
   },
 };
 
 export function GrowthView({
   state,
   initialSubTab,
+  onUpdateMood,
   onDeleteMood,
   onAddSleep,
   onDeleteSleep,
@@ -148,8 +154,10 @@ export function GrowthView({
   onAddGratitude,
   onDeleteGratitude,
   onAddWorry,
+  onUpdateWorry,
   onToggleWorryResolved,
   onDeleteWorry,
+  onClearResolvedWorries,
   onChangeWorryTime,
   onToggleSkill,
   onToggleGriefStep,
@@ -157,6 +165,8 @@ export function GrowthView({
   onOpenLetter,
   onDeleteLetter,
   onAddCbt,
+  onUpdateCbt,
+  onDeleteCbt,
   onAddScreening,
   onAddDiscovery,
   onStartPlan,
@@ -164,14 +174,17 @@ export function GrowthView({
   onToggleCourseDay,
   onAddBooking,
   onCancelBooking,
+  onUpdateSettings,
+  onPreviewGratitudeReminder,
   onJump,
 }: GrowthViewProps) {
+  const {categories: moodCategories} = useMoodCatalog();
   const [pillar, setPillar] = useState<PillarId>('mood');
-  const [moodPane, setMoodPane] = useState<'overview' | 'sleep'>('overview');
+  const [moodPane, setMoodPane] = useState<'overview' | 'sleep' | 'report'>('overview');
   const [chartRange, setChartRange] = useState<'month' | 'week'>('month');
   const [journalPane, setJournalPane] = useState<'diary' | 'gratitude' | 'letters'>('diary');
-  const [worryPane, setWorryPane] = useState<'box' | 'cbt'>('box');
-  const [learnPane, setLearnPane] = useState<'tests' | 'plans' | 'skills' | 'garden'>('tests');
+  const [worryPane, setWorryPane] = useState<'box' | 'cbt' | 'stress'>('box');
+  const [learnPane, setLearnPane] = useState<'plans' | 'skills' | 'garden'>('plans');
   const [expertsPane, setExpertsPane] = useState<'specialists' | 'guides'>('specialists');
 
   // Sleep form
@@ -197,16 +210,9 @@ export function GrowthView({
   const [diarySearch, setDiarySearch] = useState('');
   const [diarySaved, setDiarySaved] = useState(false);
 
-  // CBT state
-  const [cbtContext, setCbtContext] = useState('');
-  const [cbtThought, setCbtThought] = useState('');
-  const [cbtLoading, setCbtLoading] = useState(false);
-  const [cbtError, setCbtError] = useState<string | null>(null);
-
-  // Assessments
-  const [activeAssessment, setActiveAssessment] = useState<'gad7' | 'phq9' | string>('gad7');
-  const [answers, setAnswers] = useState<Record<number, number>>({});
-  const [lastAssessSummary, setLastAssessSummary] = useState<string | null>(null);
+  // Quick mood edit state inside GrowthView overview
+  const [editingMoodId, setEditingMoodId] = useState<string | null>(null);
+  const [editingMoodValue, setEditingMoodValue] = useState<MoodId>('calm');
 
   useEffect(() => {
     if (!initialSubTab) return;
@@ -216,6 +222,9 @@ export function GrowthView({
     } else if (initialSubTab === 'sleep') {
       setPillar('mood');
       setMoodPane('sleep');
+    } else if (initialSubTab === 'report') {
+      setPillar('mood');
+      setMoodPane('report');
     } else if (initialSubTab === 'journal') {
       setPillar('journal');
       setJournalPane('diary');
@@ -231,9 +240,11 @@ export function GrowthView({
     } else if (initialSubTab === 'cbt') {
       setPillar('worry');
       setWorryPane('cbt');
+    } else if (initialSubTab === 'stress') {
+      setPillar('worry');
+      setWorryPane('stress');
     } else if (initialSubTab === 'tests') {
-      setPillar('learn');
-      setLearnPane('tests');
+      setPillar('tests');
     } else if (initialSubTab === 'plans') {
       setPillar('learn');
       setLearnPane('plans');
@@ -243,6 +254,9 @@ export function GrowthView({
     } else if (initialSubTab === 'garden') {
       setPillar('learn');
       setLearnPane('garden');
+    } else if (initialSubTab === 'guides') {
+      setPillar('experts');
+      setExpertsPane('guides');
     } else if (initialSubTab === 'experts') {
       if (state.settings.modules.experts) {
         setPillar('experts');
@@ -304,101 +318,9 @@ export function GrowthView({
     window.setTimeout(() => setGSaved(false), 2400);
   };
 
-  const handleCbtAnalyze = async () => {
-    if (!cbtThought.trim() || cbtLoading) return;
-    setCbtError(null);
-    setCbtLoading(true);
-    const saveLocal = () => {
-      const local = buildLocalCbtReframe(cbtContext, cbtThought);
-      onAddCbt({
-        id: createId('cbt'),
-        context: cbtContext.trim() || 'موقعیت روزمره',
-        thought: cbtThought.trim(),
-        pattern: local.pattern,
-        evidenceCheck: local.evidenceCheck,
-        balancedThought: local.balancedThought,
-        controlStep: local.controlStep,
-        createdAt: new Date().toISOString(),
-      });
-      setCbtContext('');
-      setCbtThought('');
-    };
-
-    if (state.settings.localOnlyMode || !navigator.onLine) {
-      saveLocal();
-      setCbtLoading(false);
-      return;
-    }
-
-    try {
-      const res = await fetch('/api/cbt-reframe', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({context: cbtContext, thought: cbtThought}),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'خطا');
-      onAddCbt({
-        id: createId('cbt'),
-        context: cbtContext.trim() || 'موقعیت روزمره',
-        thought: cbtThought.trim(),
-        pattern: data.pattern,
-        evidenceCheck: data.evidenceCheck,
-        balancedThought: data.balancedThought,
-        controlStep: data.controlStep,
-        createdAt: new Date().toISOString(),
-      });
-      setCbtContext('');
-      setCbtThought('');
-    } catch {
-      saveLocal();
-    } finally {
-      setCbtLoading(false);
-    }
-  };
-
-  const handleSubmitAssessment = () => {
-    if (activeAssessment === 'gad7' || activeAssessment === 'phq9') {
-      const qs = activeAssessment === 'gad7' ? GAD7_QUESTIONS : PHQ9_QUESTIONS;
-      const type = activeAssessment === 'gad7' ? 'GAD-7' : 'PHQ-9';
-      const score = qs.reduce((sum, _, idx) => sum + (answers[idx] ?? 0), 0);
-      const severity = getSeverity(type, score);
-      onAddScreening({
-        id: createId('scr'),
-        type,
-        score,
-        maxScore: qs.length * 3,
-        severity,
-        createdAt: new Date().toISOString(),
-      });
-      setLastAssessSummary(
-        `${type}: ${toPersianDigits(score)} از ${toPersianDigits(qs.length * 3)} · ${severity}`,
-      );
-      setAnswers({});
-    } else {
-      const quiz = SELF_DISCOVERY_QUIZZES.find((q) => q.id === activeAssessment);
-      if (!quiz) return;
-      const score = quiz.questions.reduce((sum, _, idx) => sum + (answers[idx] ?? 0), 0);
-      const res =
-        quiz.results.find((r) => score <= r.maxScore) || quiz.results[quiz.results.length - 1];
-      onAddDiscovery({
-        id: createId('dis'),
-        quizId: quiz.id,
-        quizTitle: quiz.title,
-        score,
-        maxScore: quiz.questions.length * 3,
-        label: res.label,
-        summary: res.summary,
-        nextStep: res.nextStep,
-        createdAt: new Date().toISOString(),
-      });
-      setLastAssessSummary(`${quiz.title}: ${res.label} — ${res.summary}`);
-      setAnswers({});
-    }
-  };
-
-  const moodCounts = MOOD_OPTIONS.map((m) => ({
+  const moodCounts = moodCategories.map((m) => ({
     ...m,
+    ...getMoodToneClasses(m.tone),
     count: state.moods.filter((e) => e.mood === m.id).length,
   }));
   const maxMoodCount = Math.max(1, ...moodCounts.map((m) => m.count));
@@ -432,13 +354,14 @@ export function GrowthView({
     shortDesc: string;
     icon: typeof BarChart3;
   }> = [
-    {id: 'mood', label: 'حال و خواب', shortDesc: 'نمودار و الگوی روزها', icon: BarChart3},
+    {id: 'mood', label: 'حال و خواب', shortDesc: 'نمودار و گزارش PDF', icon: BarChart3},
     {id: 'journal', label: 'نوشتن', shortDesc: 'دفترچه، شکرگزاری، نامه', icon: BookOpen},
-    {id: 'worry', label: 'ذهن و نگرانی', shortDesc: 'صندوقچه، مالی و فکرسنج', icon: Compass},
-    {id: 'learn', label: 'مسیر و شناخت', shortDesc: 'ارزیابی، برنامه و باغچه', icon: GraduationCap},
+    {id: 'worry', label: 'ذهن و نگرانی', shortDesc: 'صندوقچه و فکرسنج', icon: Compass},
+    {id: 'tests', label: 'آزمون‌ها', shortDesc: '۱۱ تست تخصصی', icon: FlaskConical},
+    {id: 'learn', label: 'برنامه و مهارت', shortDesc: '۷ روزه، مهارت، باغچه', icon: GraduationCap},
     ...(state.settings.modules.experts
-      ? [{id: 'experts' as PillarId, label: 'مشاوران', shortDesc: 'متخصص و راهنمای روابط', icon: Stethoscope}]
-      : [{id: 'experts' as PillarId, label: 'روابط', shortDesc: 'راهنما و پرسش‌های رایج', icon: Users}]),
+      ? [{id: 'experts' as PillarId, label: 'مشاوره', shortDesc: 'متخصص و روابط', icon: Stethoscope}]
+      : [{id: 'experts' as PillarId, label: 'روابط', shortDesc: 'راهنما و پرسش‌ها', icon: Users}]),
   ];
 
   const selectPillar = (id: PillarId) => {
@@ -447,26 +370,23 @@ export function GrowthView({
   };
 
   return (
-    <div className="space-y-6 animate-enter">
-      {/* Calm editorial header — single quiet purpose */}
-      <section className="rounded-3xl bg-[#FBF6EE] dark:bg-[#1B221F] border border-[#E7DAC6] dark:border-[#2B3934] px-6 py-6 sm:px-8 sm:py-7">
-        <div className="max-w-2xl space-y-2">
-          <p className="text-xs font-medium text-[#7A6B58] dark:text-[#A3B3AD]">
-            رشد و مراقبت روزانه · همه‌ی یادداشت‌ها فقط روی دستگاه خودت می‌ماند
-          </p>
-          <h1 className="font-companion-literary text-2xl sm:text-[2rem] font-semibold text-[#2C251C] dark:text-[#F4EFE6] leading-snug">
+    <div className="space-y-4 sm:space-y-5 animate-enter">
+      {/* Compact single-purpose editorial header */}
+      <section className="no-print flex items-baseline justify-between gap-3 px-1">
+        <div className="min-w-0">
+          <h1 className="text-lg sm:text-2xl font-bold text-[#221F1A] dark:text-[#F4EFE6] truncate">
             {PILLAR_INTRO[pillar].title}
           </h1>
-          <p className="font-companion-soft text-[17px] text-[#5B5043] dark:text-[#C2CEC9] leading-[1.85]">
+          <p className="hidden sm:block text-xs text-[#7A6F61] dark:text-[#8B9992] mt-1 leading-relaxed">
             {PILLAR_INTRO[pillar].subtitle}
           </p>
         </div>
       </section>
 
-      {/* 5 Crystal-Clear Top Pillars — zero mixed concepts */}
+      {/* Single-row scrollable pill-less pillar bar (mobile-friendly, zero vertical bloat) */}
       <nav
-        aria-label="بخش‌های رشد و آگاهی"
-        className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5"
+        aria-label="بخش‌های خودشناسی"
+        className="no-print flex items-center gap-1 p-1 rounded-2xl bg-[#F2EBE0] dark:bg-[#1C2825] overflow-x-auto no-scrollbar"
       >
         {pillars.map((item) => {
           const Icon = item.icon;
@@ -477,25 +397,14 @@ export function GrowthView({
               type="button"
               onClick={() => selectPillar(item.id)}
               aria-current={active ? 'page' : undefined}
-              className={`min-h-[66px] text-right px-4 py-3 rounded-2xl border transition-colors cursor-pointer flex items-center gap-3 ${
+              className={`min-h-[42px] px-3 sm:px-3.5 rounded-xl text-xs sm:text-[13px] font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 flex-1 ${
                 active
-                  ? 'bg-[#14534A] dark:bg-[#75C2B2] border-transparent text-white dark:text-[#0C1412]'
-                  : 'sanctuary-surface text-[#221F1A] dark:text-[#F4EFE6] hover:border-[#14534A]/40 dark:hover:border-[#75C2B2]/40'
+                  ? 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716]'
+                  : 'text-[#5C5347] dark:text-[#A4B3AE] hover:text-[#221F1A] dark:hover:text-[#F4EFE6]'
               }`}
             >
-              <Icon className="h-[19px] w-[19px] shrink-0" />
-              <span className="min-w-0">
-                <span className="block text-[13px] font-bold leading-tight truncate">
-                  {item.label}
-                </span>
-                <span
-                  className={`block text-[11px] mt-0.5 truncate ${
-                    active ? 'text-white/80 dark:text-[#0C1412]/75' : 'text-[#7A6F61] dark:text-[#8E9F99]'
-                  }`}
-                >
-                  {item.shortDesc}
-                </span>
-              </span>
+              <Icon className="h-4 w-4 shrink-0" />
+              <span>{item.label}</span>
             </button>
           );
         })}
@@ -503,15 +412,15 @@ export function GrowthView({
 
       {/* PILLAR 1: MOOD & SLEEP ONLY */}
       {pillar === 'mood' && (
-        <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4DACA] dark:border-[#2A3B37] pb-3">
-            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F0E9DE] dark:bg-[#1B2623]">
+        <div className="space-y-4 sm:space-y-5">
+          <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-[#E4DACA] dark:border-[#2A3B37] pb-3">
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-[#EFE8DC] dark:bg-[#1A2522] overflow-x-auto no-scrollbar">
               <button
                 type="button"
                 onClick={() => setMoodPane('overview')}
-                className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                className={`min-h-[38px] px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 flex-1 sm:flex-initial justify-center ${
                   moodPane === 'overview'
-                    ? 'bg-white dark:bg-[#273631] text-[#14534A] dark:text-[#8FD2C4] shadow-sm'
+                    ? 'bg-[#FFFDF9] dark:bg-[#273834] text-[#14635C] dark:text-[#78C6B7]'
                     : 'text-[#5C5347] dark:text-[#A4B3AE]'
                 }`}
               >
@@ -521,26 +430,38 @@ export function GrowthView({
               <button
                 type="button"
                 onClick={() => setMoodPane('sleep')}
-                className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                className={`min-h-[38px] px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 flex-1 sm:flex-initial justify-center ${
                   moodPane === 'sleep'
-                    ? 'bg-white dark:bg-[#273631] text-[#14534A] dark:text-[#8FD2C4] shadow-sm'
+                    ? 'bg-[#FFFDF9] dark:bg-[#273834] text-[#14635C] dark:text-[#78C6B7]'
                     : 'text-[#5C5347] dark:text-[#A4B3AE]'
                 }`}
               >
                 <Moon className="h-3.5 w-3.5" />
-                <span>ثبت و سابقه‌ی خواب</span>
+                <span>خواب</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMoodPane('report')}
+                className={`min-h-[38px] px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 flex-1 sm:flex-initial justify-center ${
+                  moodPane === 'report'
+                    ? 'bg-[#FFFDF9] dark:bg-[#273834] text-[#14635C] dark:text-[#78C6B7]'
+                    : 'text-[#5C5347] dark:text-[#A4B3AE]'
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span>گزارش PDF</span>
               </button>
             </div>
 
             {moodPane === 'overview' && (
-              <div className="inline-flex items-center gap-1 text-xs">
+              <div className="inline-flex items-center gap-1 text-xs self-start sm:self-auto">
                 <button
                   type="button"
                   onClick={() => setChartRange('month')}
-                  className={`min-h-[36px] px-3 rounded-lg cursor-pointer transition-colors ${
+                  className={`min-h-[34px] px-3 rounded-lg cursor-pointer transition-colors whitespace-nowrap ${
                     chartRange === 'month'
-                      ? 'bg-[#14534A]/10 dark:bg-[#75C2B2]/15 text-[#14534A] dark:text-[#8FD2C4] font-semibold'
-                      : 'text-[#6E7D79] dark:text-[#8E9F99]'
+                      ? 'bg-[#14635C]/12 dark:bg-[#78C6B7]/15 text-[#14635C] dark:text-[#78C6B7] font-semibold'
+                      : 'text-[#7A6F61] dark:text-[#8E9F99]'
                   }`}
                 >
                   مقایسه ماهانه
@@ -548,10 +469,10 @@ export function GrowthView({
                 <button
                   type="button"
                   onClick={() => setChartRange('week')}
-                  className={`min-h-[36px] px-3 rounded-lg cursor-pointer transition-colors ${
+                  className={`min-h-[34px] px-3 rounded-lg cursor-pointer transition-colors whitespace-nowrap ${
                     chartRange === 'week'
-                      ? 'bg-[#14534A]/10 dark:bg-[#75C2B2]/15 text-[#14534A] dark:text-[#8FD2C4] font-semibold'
-                      : 'text-[#6E7D79] dark:text-[#8E9F99]'
+                      ? 'bg-[#14635C]/12 dark:bg-[#78C6B7]/15 text-[#14635C] dark:text-[#78C6B7] font-semibold'
+                      : 'text-[#7A6F61] dark:text-[#8E9F99]'
                   }`}
                 >
                   ۷ روز اخیر
@@ -571,6 +492,13 @@ export function GrowthView({
               ) : (
                 <MoodTrendChart moods={state.moods} isDark={state.settings.theme === 'dark'} />
               )}
+
+              <SleepQualityChart
+                sleep={state.sleep}
+                isDark={state.settings.theme === 'dark'}
+                initialRange={chartRange}
+                onOpenLog={() => setMoodPane('sleep')}
+              />
 
               {state.moods.length > 0 && (() => {
                 const triggerCounts = new Map<string, number>();
@@ -648,38 +576,88 @@ export function GrowthView({
                       </p>
                     ) : (
                       state.moods.slice(0, 15).map((entry) => {
-                        const meta = MOOD_OPTIONS.find((x) => x.id === entry.mood);
+                        const meta = getMoodCategoryById(entry.mood, moodCategories);
+                        const isEditing = editingMoodId === entry.id;
                         return (
                           <div
                             key={entry.id}
-                            className="flex items-start justify-between gap-3 py-3"
+                            className="flex flex-col gap-2 py-3"
                           >
-                            <div>
-                              <p className="text-sm font-semibold text-[#221F1A] dark:text-[#F4EFE6]">
-                                {meta?.label}
-                                {entry.trigger ? (
-                                  <span className="font-normal text-[#7A6F61] dark:text-[#96A8A2]">
-                                    {' '}· {entry.trigger}
-                                  </span>
-                                ) : null}
-                              </p>
-                              {entry.note && !state.settings.hidePrivateNotes && (
-                                <p className="text-xs text-[#5C5347] dark:text-[#B6C2BC] mt-0.5 leading-relaxed">
-                                  {entry.note}
+                            <div className="flex items-start justify-between gap-3">
+                              <div>
+                                <p className="text-sm font-semibold text-[#221F1A] dark:text-[#F4EFE6]">
+                                  {meta?.label || entry.mood}
+                                  {entry.trigger ? (
+                                    <span className="font-normal text-[#7A6F61] dark:text-[#96A8A2]">
+                                      {' '}· {entry.trigger}
+                                    </span>
+                                  ) : null}
                                 </p>
-                              )}
-                              <p className="text-[11px] text-[#857867] dark:text-[#849690] mt-0.5">
-                                {formatPersianDate(entry.createdAt)}
-                              </p>
+                                {entry.note && !state.settings.hidePrivateNotes && (
+                                  <p className="text-xs text-[#5C5347] dark:text-[#B6C2BC] mt-0.5 leading-relaxed">
+                                    {entry.note}
+                                  </p>
+                                )}
+                                <p className="text-[11px] text-[#857867] dark:text-[#849690] mt-0.5">
+                                  {formatPersianDate(entry.createdAt)}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isEditing) {
+                                      setEditingMoodId(null);
+                                    } else {
+                                      setEditingMoodId(entry.id);
+                                      setEditingMoodValue(entry.mood);
+                                    }
+                                  }}
+                                  className="min-h-[32px] px-2.5 text-[11px] font-medium text-[#14534A] dark:text-[#75C2B2] hover:bg-[#E3EFEB] dark:hover:bg-[#19302B] rounded-lg cursor-pointer"
+                                >
+                                  {isEditing ? 'انصراف' : 'ویرایش'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteMood(entry.id)}
+                                  aria-label="حذف"
+                                  className="p-2 text-[#9E473C] hover:bg-[#F6E8E5] dark:hover:bg-[#311F1C] rounded-lg cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => onDeleteMood(entry.id)}
-                              aria-label="حذف"
-                              className="p-2 text-[#9E473C] hover:bg-[#F6E8E5] dark:hover:bg-[#311F1C] rounded-lg cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            {isEditing && (
+                              <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-[#FAF6F0] dark:bg-[#0E1514] p-2 border border-[#E4DACA] dark:border-[#2A3B37]">
+                                {moodCategories.map((cat) => {
+                                  const tone = getMoodToneClasses(cat.tone);
+                                  return (
+                                    <button
+                                      key={cat.id}
+                                      type="button"
+                                      onClick={() => setEditingMoodValue(cat.id)}
+                                      className={`min-h-[30px] px-2.5 rounded-lg text-[11px] cursor-pointer ${
+                                        editingMoodValue === cat.id
+                                          ? `${tone.softClass} ${tone.textClass} font-semibold border ${tone.borderClass}`
+                                          : 'bg-white dark:bg-[#16221E] text-[#5C5347] dark:text-[#A4B3AE]'
+                                      }`}
+                                    >
+                                      {cat.label}
+                                    </button>
+                                  );
+                                })}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onUpdateMood(entry.id, {mood: editingMoodValue});
+                                    setEditingMoodId(null);
+                                  }}
+                                  className="min-h-[30px] px-3 rounded-lg bg-[#14534A] dark:bg-[#75C2B2] text-white dark:text-[#0C1412] text-[11px] font-semibold cursor-pointer ms-auto"
+                                >
+                                  ذخیره
+                                </button>
+                              </div>
+                            )}
                           </div>
                         );
                       })
@@ -691,7 +669,14 @@ export function GrowthView({
           )}
 
           {moodPane === 'sleep' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div className="space-y-5">
+              <SleepQualityChart
+                sleep={state.sleep}
+                isDark={state.settings.theme === 'dark'}
+                initialRange="week"
+              />
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
               <div className="lg:col-span-5 sanctuary-surface rounded-3xl p-6 space-y-4">
                 <h2 className="text-base font-bold text-[#221F1A] dark:text-[#F4EFE6]">
                   ثبت خواب دیشب
@@ -760,7 +745,7 @@ export function GrowthView({
 
                 {sleepSaved && (
                   <p className="text-xs font-medium text-[#14534A] dark:text-[#75C2B2] text-center">
-                    ثبت شد؛ خواب تو روی نمودار ماهانه نیز افزوده شد.
+                    ثبت شد؛ خواب تو به نمودار هفتگی و ماهانه افزوده شد.
                   </p>
                 )}
               </div>
@@ -771,7 +756,7 @@ export function GrowthView({
                 </h2>
                 {state.sleep.length === 0 ? (
                   <p className="font-companion-soft text-[16px] text-[#7A6F61] dark:text-[#96A8A2] py-10 text-center">
-                    با ثبت چند شب خواب، ارتباطش با حال روزهایت در نمودار ماهانه روشن‌تر می‌شود.
+                    با ثبت چند شب خواب، روند ساعت خواب و کیفیت استراحتت در نمودار هفتگی و ماهانه روشن‌تر می‌شود.
                   </p>
                 ) : (
                   <div className="divide-y divide-[#ECE3D5] dark:divide-[#263530] max-h-96 overflow-y-auto">
@@ -803,7 +788,10 @@ export function GrowthView({
                 )}
               </div>
             </div>
+            </div>
           )}
+
+          {moodPane === 'report' && <MonthlyWellnessReport state={state} />}
         </div>
       )}
 
@@ -856,20 +844,23 @@ export function GrowthView({
                   className="w-full min-h-[44px] rounded-xl border border-[#E4DACA] dark:border-[#2A3B37] bg-[#FAF6F0] dark:bg-[#0E1514] px-3.5 text-sm"
                 />
                 <div className="flex flex-wrap gap-1.5">
-                  {MOOD_OPTIONS.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setDiaryMood(m.id)}
-                      className={`min-h-[34px] px-3 rounded-lg text-xs cursor-pointer ${
-                        diaryMood === m.id
-                          ? `${m.softClass} ${m.textClass} font-semibold`
-                          : 'bg-[#F0E9DE] dark:bg-[#1E2B27] text-[#5C5347] dark:text-[#A4B3AE]'
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
+                  {moodCategories.map((m) => {
+                    const tone = getMoodToneClasses(m.tone);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setDiaryMood(m.id)}
+                        className={`min-h-[34px] px-3 rounded-lg text-xs cursor-pointer ${
+                          diaryMood === m.id
+                            ? `${tone.softClass} ${tone.textClass} font-semibold border ${tone.borderClass}`
+                            : 'bg-[#F0E9DE] dark:bg-[#1E2B27] text-[#5C5347] dark:text-[#A4B3AE]'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
                 </div>
                 <textarea
                   rows={5}
@@ -915,7 +906,7 @@ export function GrowthView({
                           </h3>
                           <p className="text-[11px] text-[#7A6F61] dark:text-[#8E9F99]">
                             {formatPersianDate(d.createdAt)} ·{' '}
-                            {MOOD_OPTIONS.find((x) => x.id === d.mood)?.label}
+                            {getMoodCategoryById(d.mood, moodCategories)?.label || d.mood}
                           </p>
                         </div>
                         <button
@@ -959,6 +950,14 @@ export function GrowthView({
                   </p>
                 </div>
               </div>
+
+              <GratitudeReminderCard
+                compact
+                settings={state.settings}
+                gratitudeEntries={state.gratitude}
+                onUpdateSettings={onUpdateSettings}
+                onTestInAppBanner={onPreviewGratitudeReminder}
+              />
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                 <div className="lg:col-span-5 sanctuary-surface rounded-3xl p-6 space-y-4">
@@ -1102,129 +1101,51 @@ export function GrowthView({
         </div>
       )}
 
-      {/* PILLAR 3: WORRY & HEAVY THOUGHTS ONLY */}
+      {/* PILLAR 3: MIND, WORRY & CBT STUDIO (FULL CRUD) */}
       {pillar === 'worry' && (
-        <div className="space-y-5">
-          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F0E9DE] dark:bg-[#1B2623]">
-            <button
-              type="button"
-              onClick={() => setWorryPane('box')}
-              className={`min-h-[40px] px-4 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                worryPane === 'box'
-                  ? 'bg-white dark:bg-[#273631] text-[#14534A] dark:text-[#8FD2C4] shadow-sm'
-                  : 'text-[#5C5347] dark:text-[#A4B3AE]'
-              }`}
-            >
-              صندوقچه‌ی نگرانی و فشار مالی
-            </button>
-            <button
-              type="button"
-              onClick={() => setWorryPane('cbt')}
-              className={`min-h-[40px] px-4 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                worryPane === 'cbt'
-                  ? 'bg-white dark:bg-[#273631] text-[#14534A] dark:text-[#8FD2C4] shadow-sm'
-                  : 'text-[#5C5347] dark:text-[#A4B3AE]'
-              }`}
-            >
-              بررسی فکرهای سنگین (فکرسنج)
-            </button>
-          </div>
-
-          {worryPane === 'box' ? (
-            <LifeStressTools
-              worryItems={state.worryItems}
-              worryTime={state.settings.worryTime}
-              hidePrivateNotes={state.settings.hidePrivateNotes}
-              onAddWorry={onAddWorry}
-              onToggleWorryResolved={onToggleWorryResolved}
-              onDeleteWorry={onDeleteWorry}
-              onChangeWorryTime={onChangeWorryTime}
-              onJump={onJump}
-            />
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-              <div className="lg:col-span-5 sanctuary-surface rounded-3xl p-6 space-y-4">
-                <div>
-                  <h2 className="text-base font-bold text-[#221F1A] dark:text-[#F4EFE6]">
-                    بررسی فکرهای سنگین
-                  </h2>
-                  <p className="text-xs text-[#7A6F61] dark:text-[#96A8A2] mt-1 leading-relaxed">
-                    فکری که آزارت می‌دهد را بنویس تا با تکیه بر واقعیت، نگاه متعادل‌تر و آرام‌تری پیدا کنیم.
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {['هیچ‌چیز درست نمی‌شود', 'همه از دست من ناراحتند', 'من از پسش برنمی‌آیم'].map((ex) => (
-                    <button
-                      key={ex}
-                      type="button"
-                      onClick={() => setCbtThought(ex)}
-                      className="text-[11px] px-3 py-1.5 rounded-lg bg-[#F0E9DE] dark:bg-[#1E2B27] text-[#5C5347] dark:text-[#B6C2BC] cursor-pointer"
-                    >
-                      {ex}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="text"
-                  value={cbtContext}
-                  onChange={(e) => setCbtContext(e.target.value)}
-                  placeholder="در چه موقعیتی این فکر آمد؟ (اختیاری)"
-                  className="w-full min-h-[44px] rounded-xl border border-[#E4DACA] dark:border-[#2A3B37] bg-[#FAF6F0] dark:bg-[#0E1514] px-3.5 text-sm"
-                />
-                <textarea
-                  rows={4}
-                  value={cbtThought}
-                  onChange={(e) => setCbtThought(e.target.value)}
-                  placeholder="فکر نگران‌کننده را همان‌طور که هست بنویس…"
-                  className="w-full rounded-2xl border border-[#E4DACA] dark:border-[#2A3B37] bg-[#FAF6F0] dark:bg-[#0E1514] p-3.5 font-companion-soft text-[16px]"
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleCbtAnalyze()}
-                  disabled={!cbtThought.trim() || cbtLoading}
-                  className="w-full min-h-[48px] rounded-xl bg-[#14534A] dark:bg-[#75C2B2] text-white dark:text-[#0C1412] text-sm font-semibold cursor-pointer disabled:opacity-45"
-                >
-                  {cbtLoading ? 'در حال بررسی…' : 'بررسی با نگاه واقع‌بینانه'}
-                </button>
-                {cbtError && <p className="text-xs text-[#9E473C]">{cbtError}</p>}
-              </div>
-
-              <div className="lg:col-span-7 space-y-3">
-                {state.cbt.length === 0 ? (
-                  <div className="sanctuary-surface rounded-3xl p-8 text-center font-companion-soft text-[16px] text-[#7A6F61] dark:text-[#96A8A2]">
-                    فکرهایی که بررسی می‌کنی این‌جا می‌مانند تا ببینی ذهن چطور با آرامش به تعادل می‌رسد.
-                  </div>
-                ) : (
-                  state.cbt.map((item) => (
-                    <div key={item.id} className="sanctuary-surface rounded-2xl p-5 space-y-2">
-                      <p className="text-xs text-[#7A6F61] dark:text-[#8E9F99]">
-                        {item.context} · الگوی فکری: <strong className="text-[#221F1A] dark:text-[#F4EFE6]">{item.pattern}</strong>
-                      </p>
-                      <p className="text-sm text-[#9E473C] dark:text-[#E1988E]">
-                        «{item.thought}»
-                      </p>
-                      <p className="font-companion-soft text-[16px] text-[#14534A] dark:text-[#75C2B2] font-medium">
-                        نگاه متعادل‌تر: {item.balancedThought}
-                      </p>
-                      <p className="text-xs text-[#5C5347] dark:text-[#A4B3AE]">
-                        گامی که دست توست: {item.controlStep}
-                      </p>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          )}
-        </div>
+        <MindWorryStudio
+          initialPane={worryPane}
+          worryItems={state.worryItems}
+          worryTime={state.settings.worryTime}
+          cbtEntries={state.cbt}
+          hidePrivateNotes={state.settings.hidePrivateNotes}
+          localOnlyMode={state.settings.localOnlyMode}
+          onAddWorry={onAddWorry}
+          onUpdateWorry={onUpdateWorry}
+          onToggleWorryResolved={onToggleWorryResolved}
+          onDeleteWorry={onDeleteWorry}
+          onClearResolvedWorries={onClearResolvedWorries}
+          onChangeWorryTime={onChangeWorryTime}
+          onAddCbt={onAddCbt}
+          onUpdateCbt={onUpdateCbt}
+          onDeleteCbt={onDeleteCbt}
+          onJump={onJump}
+        />
       )}
 
-      {/* PILLAR 4: LEARN & SELF-DISCOVERY (Tests · 7-Day Plans · Skills · Garden) */}
+      {/* PILLAR 4: DEDICATED PSYCHOLOGY TESTS SUITE */}
+      {pillar === 'tests' && (
+        <PsychTestSuite
+          screenings={state.screenings}
+          discoveryResults={state.discoveryResults}
+          isDark={state.settings.theme === 'dark'}
+          onAddScreening={onAddScreening}
+          onAddDiscovery={onAddDiscovery}
+          onStartPlan={onStartPlan}
+          onOpenExperts={() => {
+            setPillar('experts');
+            setExpertsPane(state.settings.modules.experts ? 'specialists' : 'guides');
+          }}
+          onJump={onJump}
+        />
+      )}
+
+      {/* PILLAR 5: PLANS, SKILLS & PEACE GARDEN */}
       {pillar === 'learn' && (
         <div className="space-y-5">
           <div className="flex flex-wrap gap-1.5 p-1 rounded-xl bg-[#F0E9DE] dark:bg-[#1B2623] w-fit">
             {(
               [
-                {id: 'tests', label: 'ارزیابی حال روحی'},
                 {id: 'plans', label: 'برنامه‌ها و دوره‌ها'},
                 {id: 'skills', label: 'مهارت‌ها و سوگ'},
                 {id: 'garden', label: 'باغچه‌ی آرامش'},
@@ -1244,114 +1165,6 @@ export function GrowthView({
               </button>
             ))}
           </div>
-
-          {learnPane === 'tests' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-              <div className="lg:col-span-4 space-y-2">
-                {[
-                  {id: 'gad7', title: 'بررسی اضطراب (GAD-7)', sub: '۷ پرسش کوتاه · بدون نمره‌ی قضاوتی'},
-                  {id: 'phq9', title: 'بررسی خلق و خو (PHQ-9)', sub: '۹ پرسش کوتاه برای شناخت حال این روزها'},
-                  ...SELF_DISCOVERY_QUIZZES.map((q) => ({id: q.id, title: q.title, sub: q.subtitle})),
-                ].map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveAssessment(item.id);
-                      setAnswers({});
-                      setLastAssessSummary(null);
-                    }}
-                    className={`w-full text-right p-4 rounded-2xl border cursor-pointer transition-colors ${
-                      activeAssessment === item.id
-                        ? 'bg-[#E7F1EE] dark:bg-[#19302B] border-[#14534A]/40'
-                        : 'sanctuary-surface'
-                    }`}
-                  >
-                    <p className="text-sm font-bold text-[#221F1A] dark:text-[#F4EFE6]">
-                      {item.title}
-                    </p>
-                    <p className="text-xs text-[#7A6F61] dark:text-[#8E9F99] mt-0.5">{item.sub}</p>
-                  </button>
-                ))}
-              </div>
-
-              <div className="lg:col-span-8 sanctuary-surface rounded-3xl p-6 space-y-5">
-                {lastAssessSummary && (
-                  <div className="rounded-2xl bg-[#E7F1EE] dark:bg-[#19302B] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <p className="text-sm font-semibold text-[#14534A] dark:text-[#75C2B2]">
-                      {lastAssessSummary}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onStartPlan(
-                          activeAssessment === 'gad7'
-                            ? 'anxiety'
-                            : activeAssessment === 'phq9'
-                              ? 'mood'
-                              : 'balance',
-                          activeAssessment.toUpperCase(),
-                        )
-                      }
-                      className="min-h-[38px] px-4 rounded-xl bg-[#14534A] dark:bg-[#75C2B2] text-white dark:text-[#0C1412] text-xs font-semibold cursor-pointer whitespace-nowrap"
-                    >
-                      شروع مسیر ۷ روزه
-                    </button>
-                  </div>
-                )}
-
-                {(() => {
-                  const qs =
-                    activeAssessment === 'gad7'
-                      ? GAD7_QUESTIONS
-                      : activeAssessment === 'phq9'
-                        ? PHQ9_QUESTIONS
-                        : SELF_DISCOVERY_QUIZZES.find((q) => q.id === activeAssessment)?.questions || [];
-                  return (
-                    <div className="space-y-4">
-                      <p className="text-xs text-[#7A6F61] dark:text-[#96A8A2] flex items-center gap-1.5">
-                        <ShieldCheck className="h-4 w-4 text-[#14534A] dark:text-[#75C2B2]" />
-                        <span>این پرسشنامه تشخیص پزشکی نیست؛ فقط برای شناخت آرام‌تر حال این روزهاست.</span>
-                      </p>
-                      {qs.map((q, idx) => (
-                        <div
-                          key={idx}
-                          className="pb-4 border-b border-[#ECE3D5] dark:border-[#263530] space-y-2.5"
-                        >
-                          <p className="font-companion-soft text-[16px] font-medium text-[#221F1A] dark:text-[#F4EFE6]">
-                            {toPersianDigits(idx + 1)}. {q}
-                          </p>
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                            {SCREENER_OPTIONS.map((opt) => (
-                              <button
-                                key={opt.value}
-                                type="button"
-                                onClick={() => setAnswers((prev) => ({...prev, [idx]: opt.value}))}
-                                className={`min-h-[40px] rounded-xl text-xs cursor-pointer ${
-                                  answers[idx] === opt.value
-                                    ? 'bg-[#14534A] dark:bg-[#75C2B2] text-white dark:text-[#0C1412] font-semibold'
-                                    : 'bg-[#F2ECE3] dark:bg-[#1E2B27] text-[#5C5347] dark:text-[#A4B3AE]'
-                                }`}
-                              >
-                                {opt.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={handleSubmitAssessment}
-                        className="w-full min-h-[48px] rounded-xl bg-[#14534A] dark:bg-[#75C2B2] text-white dark:text-[#0C1412] text-sm font-semibold cursor-pointer"
-                      >
-                        مشاهده و نگهداری نتیجه
-                      </button>
-                    </div>
-                  );
-                })()}
-              </div>
-            </div>
-          )}
 
           {learnPane === 'plans' && (
             <div className="space-y-6">
@@ -1567,32 +1380,41 @@ export function GrowthView({
         </div>
       )}
 
-      {/* Quiet supportive bridge */}
-      <div className="pt-4 border-t border-[#E4DACA] dark:border-[#2A3B37] flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-[#7A6F61] dark:text-[#8E9F99]">
-          هر وقت خواستی استراحت کنی یا حرف بزنی:
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => onJump('calm', 'breath')}
-            className="min-h-[38px] px-4 inline-flex items-center gap-1.5 rounded-xl bg-[#E7F1EE] dark:bg-[#132924] text-xs font-semibold text-[#14534A] dark:text-[#75C2B2] cursor-pointer"
-          >
-            <Wind className="h-3.5 w-3.5" />
-            <span>تنفس و صدای طبیعت</span>
-            <ArrowLeft className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => onJump('companion', 'chat')}
-            className="min-h-[38px] px-4 inline-flex items-center gap-1.5 rounded-xl bg-[#EDF2F7] dark:bg-[#1A2838] text-xs font-semibold text-[#2B5884] dark:text-[#8EC0EE] cursor-pointer"
-          >
-            <MessageCircleHeart className="h-3.5 w-3.5" />
-            <span>درددل با همراه</span>
-            <ArrowLeft className="h-3 w-3" />
-          </button>
-        </div>
-      </div>
+      <RelatedSectionsBar
+        sectionKey={
+          pillar === 'mood'
+            ? moodPane === 'sleep'
+              ? 'growth:sleep'
+              : moodPane === 'report'
+                ? 'growth:report'
+                : 'growth:mood'
+            : pillar === 'journal'
+              ? journalPane === 'gratitude'
+                ? 'growth:gratitude'
+                : journalPane === 'letters'
+                  ? 'growth:letters'
+                  : 'growth:diary'
+              : pillar === 'worry'
+                ? worryPane === 'cbt'
+                  ? 'growth:cbt'
+                  : 'growth:worry'
+                : pillar === 'tests'
+                  ? 'growth:tests'
+                  : pillar === 'learn'
+                    ? learnPane === 'skills'
+                      ? 'growth:skills'
+                      : learnPane === 'garden'
+                        ? 'growth:garden'
+                        : 'growth:plans'
+                    : expertsPane === 'guides'
+                      ? 'growth:guides'
+                      : 'growth:experts'
+        }
+        onJump={onJump}
+        showCulture={state.settings.modules.culture}
+        showExperts={state.settings.modules.experts}
+        showStories={state.settings.modules.stories}
+      />
     </div>
   );
 }

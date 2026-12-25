@@ -20,10 +20,12 @@ import {
   Download,
   Edit3,
   LayoutGrid,
+  LogOut,
   MessageCircleHeart,
   Plus,
   RotateCcw,
   Search,
+  ShieldCheck,
   Trash2,
   Users,
   X,
@@ -31,8 +33,10 @@ import {
 import {
   addCompanionCredits,
   buildDefaultPackages,
+  cancelCompanionSubscription,
   clearNotificationLogs,
   clearSandboxTransactions,
+  computeDiscountedFee,
   formatToman,
   formatTomanLabel,
   getCompanionQuotaStatus,
@@ -57,10 +61,12 @@ import {
   formatPersianDate,
   toPersianDigits,
 } from '../lib/storage';
+import {getMoodColorHex, getMoodLabel} from '../lib/moodStore';
+import {AdminUsersPanel} from './AdminUsersPanel';
+import {useAuth} from './AuthContext';
 import type {
   AppState,
   BookingRequest,
-  MoodId,
   PsychologistProfile,
   SandboxTransaction,
 } from '../types';
@@ -75,15 +81,7 @@ interface AdminDashboardPanelProps {
   onShowToast: (msg: string) => void;
 }
 
-type AdminSection = 'overview' | 'consultants' | 'companion' | 'bookings' | 'health';
-
-const MOOD_META: Record<MoodId, {label: string; color: string}> = {
-  calm: {label: 'آرام', color: '#14635C'},
-  grateful: {label: 'شکرگزار', color: '#4E9A84'},
-  tired: {label: 'خسته', color: '#B88422'},
-  anxious: {label: 'مضطرب', color: '#C25E4C'},
-  numb: {label: 'بی‌حوصله', color: '#6E7D79'},
-};
+type AdminSection = 'users' | 'overview' | 'consultants' | 'companion' | 'bookings' | 'health';
 
 interface ConsultantDraft {
   id: string | null;
@@ -150,7 +148,8 @@ export function AdminDashboardPanel({
   onUpdateBookingStatus,
   onShowToast,
 }: AdminDashboardPanelProps) {
-  const [section, setSection] = useState<AdminSection>('overview');
+  const {user, isBootstrapAdmin, signOutUser} = useAuth();
+  const [section, setSection] = useState<AdminSection>('users');
   const [psychologists, setPsychologists] = useState<PsychologistProfile[]>(() =>
     loadAdminPsychologists(),
   );
@@ -299,21 +298,15 @@ export function AdminDashboardPanel({
   );
 
   const moodPieData = useMemo(() => {
-    const counts: Record<MoodId, number> = {
-      calm: 0,
-      grateful: 0,
-      tired: 0,
-      anxious: 0,
-      numb: 0,
-    };
+    const counts = new Map<string, number>();
     state.moods.forEach((m) => {
-      counts[m.mood] = (counts[m.mood] || 0) + 1;
+      counts.set(m.mood, (counts.get(m.mood) || 0) + 1);
     });
-    return (Object.keys(MOOD_META) as MoodId[])
-      .map((id) => ({
-        name: MOOD_META[id].label,
-        value: counts[id],
-        color: MOOD_META[id].color,
+    return [...counts.entries()]
+      .map(([id, value]) => ({
+        name: getMoodLabel(id),
+        value,
+        color: getMoodColorHex(id),
       }))
       .filter((d) => d.value > 0);
   }, [state.moods]);
@@ -497,9 +490,10 @@ export function AdminDashboardPanel({
   };
 
   const subTabs: Array<{id: AdminSection; label: string; icon: typeof BarChart3}> = [
+    {id: 'users', label: 'کاربران و نقش‌ها', icon: ShieldCheck},
     {id: 'overview', label: 'نمای کلی و نمودارها', icon: BarChart3},
     {id: 'consultants', label: 'مدیریت مشاوران', icon: Users},
-    {id: 'companion', label: 'سهمیه همراه', icon: MessageCircleHeart},
+    {id: 'companion', label: 'تعرفه و سهمیه همراه', icon: MessageCircleHeart},
     {id: 'bookings', label: 'رزرو، تراکنش و اعلان', icon: CreditCard},
     {id: 'health', label: 'وضعیت کل برنامه', icon: Activity},
   ];
@@ -509,38 +503,66 @@ export function AdminDashboardPanel({
 
   return (
     <div className="space-y-5">
-      {/* Sub-Navigation Pills */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2">
-          {subTabs.map((t) => {
-            const Icon = t.icon;
-            const active = section === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setSection(t.id)}
-                className={`min-h-[42px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors ${
-                  active
-                    ? 'bg-[#14534A] dark:bg-[#75C2B2] text-white dark:text-[#0C1311]'
-                    : 'sanctuary-surface text-[var(--ink)] hover:border-[#14534A]/40'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                <span>{t.label}</span>
-              </button>
-            );
-          })}
+      {/* Verified admin session banner */}
+      <div className="sanctuary-surface rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border border-[#E4DACA] dark:border-[#2A3B37]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F5EBD7] dark:bg-[#312617] text-[#9A6B26] dark:text-[#E3BE7A]">
+            <ShieldCheck className="h-4.5 w-4.5" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-[#221F1A] dark:text-[#F4EFE6]">
+              {isBootstrapAdmin ? 'ادمین اصلی وارد شده است' : 'نشست مدیر فعال است'}
+            </p>
+            <p className="text-[11px] text-[#6E675C] dark:text-[#9EB0AA] truncate">
+              {user?.email || ''}
+            </p>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={handleExportAdminSnapshot}
-          className="min-h-[42px] px-3.5 rounded-xl border border-[var(--border)] text-xs font-semibold text-[var(--ink)] flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:bg-[#F2EBE0]/60 dark:hover:bg-[#1B2925]"
-        >
-          <Download className="h-4 w-4" />
-          <span>خروجی گزارش ادمین</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleExportAdminSnapshot}
+            className="min-h-[38px] px-3 rounded-xl border border-[var(--border)] text-xs font-semibold text-[var(--ink)] flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>خروجی گزارش</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void signOutUser()}
+            className="min-h-[38px] px-3 rounded-xl bg-[#F6E8E5] dark:bg-[#311F1C] text-[#9E473C] dark:text-[#E1988E] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>خروج ادمین</span>
+          </button>
+        </div>
       </div>
+
+      {/* Sub-Navigation Pills */}
+      <div className="flex flex-wrap gap-2">
+        {subTabs.map((t) => {
+          const Icon = t.icon;
+          const active = section === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSection(t.id)}
+              className={`min-h-[42px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors ${
+                active
+                  ? 'bg-[#14534A] dark:bg-[#75C2B2] text-white dark:text-[#0C1311]'
+                  : 'sanctuary-surface text-[var(--ink)] hover:border-[#14534A]/40'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* SECTION 0: Users & RBAC Management */}
+      {section === 'users' && <AdminUsersPanel onShowToast={onShowToast} />}
 
       {/* SECTION 1: Overview & Charts */}
       {section === 'overview' && (
@@ -1235,7 +1257,7 @@ export function AdminDashboardPanel({
                       freeDailyLimit: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
                     }))
                   }
-                  className="w-full min-h-[46px] rounded-xl border border-[var(--border)] bg-[#FAF6F0] dark:bg-[#101716] px-3.5 text-sm font-bold tabular-nums"
+                  className="w-full min-h-[44px] rounded-xl border border-[var(--border)] bg-[#FAF6F0] dark:bg-[#101716] px-3.5 text-sm font-bold tabular-nums"
                 />
                 <p className="text-[11px] text-[var(--ink-muted)]">پیش‌فرض: ۳ درخواست رایگان در روز</p>
               </div>
@@ -1255,7 +1277,7 @@ export function AdminDashboardPanel({
                       extraMessageFeeToman: Math.max(1000, Number(e.target.value) || 1000),
                     }))
                   }
-                  className="w-full min-h-[46px] rounded-xl border border-[var(--border)] bg-[#FAF6F0] dark:bg-[#101716] px-3.5 text-sm font-bold tabular-nums"
+                  className="w-full min-h-[44px] rounded-xl border border-[var(--border)] bg-[#FAF6F0] dark:bg-[#101716] px-3.5 text-sm font-bold tabular-nums"
                 />
               </div>
 
@@ -1266,15 +1288,15 @@ export function AdminDashboardPanel({
                 <input
                   type="number"
                   min={2}
-                  max={200}
+                  max={500}
                   value={billingDraft.packCredits}
                   onChange={(e) =>
                     setBillingDraft((prev) => ({
                       ...prev,
-                      packCredits: Math.max(2, Math.min(200, Number(e.target.value) || 2)),
+                      packCredits: Math.max(2, Math.min(500, Number(e.target.value) || 2)),
                     }))
                   }
-                  className="w-full min-h-[46px] rounded-xl border border-[var(--border)] bg-[#FAF6F0] dark:bg-[#101716] px-3.5 text-sm font-bold tabular-nums"
+                  className="w-full min-h-[44px] rounded-xl border border-[var(--border)] bg-[#FAF6F0] dark:bg-[#101716] px-3.5 text-sm font-bold tabular-nums"
                 />
               </div>
 
@@ -1293,8 +1315,226 @@ export function AdminDashboardPanel({
                       packFeeToman: Math.max(5000, Number(e.target.value) || 5000),
                     }))
                   }
-                  className="w-full min-h-[46px] rounded-xl border border-[var(--border)] bg-[#FAF6F0] dark:bg-[#101716] px-3.5 text-sm font-bold tabular-nums"
+                  className="w-full min-h-[44px] rounded-xl border border-[var(--border)] bg-[#FAF6F0] dark:bg-[#101716] px-3.5 text-sm font-bold tabular-nums"
                 />
+              </div>
+            </div>
+
+            {/* Monthly Subscription Plan Pricing */}
+            <div className="rounded-2xl border border-[var(--border)] bg-[#FAF6F0] dark:bg-[#101716] p-4 space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-bold text-[var(--ink)]">بسته اشتراک ماهانه (۳۰ روزه)</h4>
+                  <p className="text-[11px] text-[var(--ink-muted)] tabular-nums mt-0.5">
+                    قیمت نهایی با تخفیف:{' '}
+                    <strong className="text-[#14635C] dark:text-[#78C6B7]">
+                      {formatToman(
+                        computeDiscountedFee(
+                          billingDraft.monthlyFeeToman,
+                          billingDraft.monthlyDiscountPercent,
+                        ).finalFee,
+                      )}
+                    </strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBillingDraft((prev) => ({...prev, monthlyEnabled: !prev.monthlyEnabled}))
+                  }
+                  className={`min-h-[34px] px-3 rounded-xl text-[11px] font-bold cursor-pointer ${
+                    billingDraft.monthlyEnabled
+                      ? 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716]'
+                      : 'bg-[#EDEAE4] dark:bg-[#222B29] text-[var(--ink-muted)]'
+                  }`}
+                >
+                  {billingDraft.monthlyEnabled ? 'فعال' : 'غیرفعال'}
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1 sm:col-span-2">
+                  <label className="text-[11px] font-semibold text-[var(--ink-muted)]">عنوان بسته ماهانه</label>
+                  <input
+                    type="text"
+                    value={billingDraft.monthlyTitle}
+                    onChange={(e) =>
+                      setBillingDraft((prev) => ({...prev, monthlyTitle: e.target.value}))
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-[var(--border)] bg-white dark:bg-[#16201D] px-3 text-xs font-semibold"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-[var(--ink-muted)]">قیمت پایه (تومان)</label>
+                  <input
+                    type="number"
+                    min={5000}
+                    step={5000}
+                    value={billingDraft.monthlyFeeToman}
+                    onChange={(e) =>
+                      setBillingDraft((prev) => ({
+                        ...prev,
+                        monthlyFeeToman: Math.max(5000, Number(e.target.value) || 5000),
+                      }))
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-[var(--border)] bg-white dark:bg-[#16201D] px-3 text-xs font-bold tabular-nums"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-[var(--ink-muted)]">درصد تخفیف (۰ تا ۹۰٪)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={90}
+                    value={billingDraft.monthlyDiscountPercent}
+                    onChange={(e) =>
+                      setBillingDraft((prev) => ({
+                        ...prev,
+                        monthlyDiscountPercent: Math.max(0, Math.min(90, Number(e.target.value) || 0)),
+                      }))
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-[var(--border)] bg-white dark:bg-[#16201D] px-3 text-xs font-bold tabular-nums"
+                  />
+                </div>
+                <div className="flex items-center gap-2 sm:col-span-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBillingDraft((prev) => ({...prev, monthlyUnlimited: !prev.monthlyUnlimited}))
+                    }
+                    className={`min-h-[34px] px-3 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      billingDraft.monthlyUnlimited
+                        ? 'bg-[#E9F2EE] dark:bg-[#1B332E] text-[#14635C] dark:text-[#78C6B7]'
+                        : 'bg-[#EDEAE4] dark:bg-[#222B29] text-[var(--ink-muted)]'
+                    }`}
+                  >
+                    {billingDraft.monthlyUnlimited ? 'گفت‌وگوی نامحدود فعال است' : 'محدود به تعداد اعتبار'}
+                  </button>
+                  {!billingDraft.monthlyUnlimited && (
+                    <input
+                      type="number"
+                      min={10}
+                      max={10000}
+                      value={billingDraft.monthlyCredits}
+                      onChange={(e) =>
+                        setBillingDraft((prev) => ({
+                          ...prev,
+                          monthlyCredits: Math.max(10, Math.min(10000, Number(e.target.value) || 10)),
+                        }))
+                      }
+                      aria-label="تعداد درخواست بسته ماهانه"
+                      className="w-28 min-h-[34px] rounded-lg border border-[var(--border)] bg-white dark:bg-[#16201D] px-2.5 text-xs font-bold tabular-nums"
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Yearly Subscription Plan Pricing */}
+            <div className="rounded-2xl border border-[#14635C]/30 dark:border-[#78C6B7]/30 bg-[#EDF5F3]/75 dark:bg-[#13221F] p-4 space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-bold text-[var(--ink)]">بسته اشتراک سالیانه (۳۶۵ روزه)</h4>
+                  <p className="text-[11px] text-[var(--ink-muted)] tabular-nums mt-0.5">
+                    قیمت نهایی با تخفیف:{' '}
+                    <strong className="text-[#14635C] dark:text-[#78C6B7]">
+                      {formatToman(
+                        computeDiscountedFee(
+                          billingDraft.yearlyFeeToman,
+                          billingDraft.yearlyDiscountPercent,
+                        ).finalFee,
+                      )}
+                    </strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBillingDraft((prev) => ({...prev, yearlyEnabled: !prev.yearlyEnabled}))
+                  }
+                  className={`min-h-[34px] px-3 rounded-xl text-[11px] font-bold cursor-pointer ${
+                    billingDraft.yearlyEnabled
+                      ? 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716]'
+                      : 'bg-[#EDEAE4] dark:bg-[#222B29] text-[var(--ink-muted)]'
+                  }`}
+                >
+                  {billingDraft.yearlyEnabled ? 'فعال' : 'غیرفعال'}
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1 sm:col-span-2">
+                  <label className="text-[11px] font-semibold text-[var(--ink-muted)]">عنوان بسته سالیانه</label>
+                  <input
+                    type="text"
+                    value={billingDraft.yearlyTitle}
+                    onChange={(e) =>
+                      setBillingDraft((prev) => ({...prev, yearlyTitle: e.target.value}))
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-[var(--border)] bg-white dark:bg-[#16201D] px-3 text-xs font-semibold"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-[var(--ink-muted)]">قیمت پایه (تومان)</label>
+                  <input
+                    type="number"
+                    min={10000}
+                    step={10000}
+                    value={billingDraft.yearlyFeeToman}
+                    onChange={(e) =>
+                      setBillingDraft((prev) => ({
+                        ...prev,
+                        yearlyFeeToman: Math.max(10000, Number(e.target.value) || 10000),
+                      }))
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-[var(--border)] bg-white dark:bg-[#16201D] px-3 text-xs font-bold tabular-nums"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-[var(--ink-muted)]">درصد تخفیف (۰ تا ۹۰٪)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={90}
+                    value={billingDraft.yearlyDiscountPercent}
+                    onChange={(e) =>
+                      setBillingDraft((prev) => ({
+                        ...prev,
+                        yearlyDiscountPercent: Math.max(0, Math.min(90, Number(e.target.value) || 0)),
+                      }))
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-[var(--border)] bg-white dark:bg-[#16201D] px-3 text-xs font-bold tabular-nums"
+                  />
+                </div>
+                <div className="flex items-center gap-2 sm:col-span-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBillingDraft((prev) => ({...prev, yearlyUnlimited: !prev.yearlyUnlimited}))
+                    }
+                    className={`min-h-[34px] px-3 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      billingDraft.yearlyUnlimited
+                        ? 'bg-[#E9F2EE] dark:bg-[#1B332E] text-[#14635C] dark:text-[#78C6B7]'
+                        : 'bg-[#EDEAE4] dark:bg-[#222B29] text-[var(--ink-muted)]'
+                    }`}
+                  >
+                    {billingDraft.yearlyUnlimited ? 'گفت‌وگوی نامحدود فعال است' : 'محدود به تعداد اعتبار'}
+                  </button>
+                  {!billingDraft.yearlyUnlimited && (
+                    <input
+                      type="number"
+                      min={50}
+                      max={50000}
+                      value={billingDraft.yearlyCredits}
+                      onChange={(e) =>
+                        setBillingDraft((prev) => ({
+                          ...prev,
+                          yearlyCredits: Math.max(50, Math.min(50000, Number(e.target.value) || 50)),
+                        }))
+                      }
+                      aria-label="تعداد درخواست بسته سالیانه"
+                      className="w-28 min-h-[34px] rounded-lg border border-[var(--border)] bg-white dark:bg-[#16201D] px-2.5 text-xs font-bold tabular-nums"
+                    />
+                  )}
+                </div>
               </div>
             </div>
 
@@ -1304,21 +1544,29 @@ export function AdminDashboardPanel({
                 onClick={handleSaveCompanionBilling}
                 className="min-h-[46px] px-5 rounded-xl bg-[#14534A] dark:bg-[#75C2B2] text-white dark:text-[#0C1311] text-sm font-bold cursor-pointer"
               >
-                ذخیره تنظیمات سهمیه همراه
+                ذخیره تمام قیمت‌ها و اشتراک‌ها
               </button>
               <button
                 type="button"
                 onClick={handleResetCompanionBilling}
                 className="min-h-[46px] px-4 rounded-xl border border-[var(--border)] text-xs font-semibold text-[var(--ink-muted)] cursor-pointer"
               >
-                بازگردانی پیش‌فرض (۳ رایگان)
+                بازگردانی پیش‌فرض
               </button>
             </div>
           </div>
 
           <div className="lg:col-span-5 sanctuary-surface rounded-3xl p-5 sm:p-6 space-y-4">
-            <h3 className="text-base font-bold text-[var(--ink)]">وضعیت زنده مصرف امروز</h3>
+            <h3 className="text-base font-bold text-[var(--ink)]">وضعیت زنده مصرف و اشتراک</h3>
             <div className="space-y-2.5 text-xs tabular-nums">
+              <div className="flex justify-between py-2 border-b border-[var(--border)]">
+                <span className="text-[var(--ink-muted)]">اشتراک فعال کاربر</span>
+                <span className="font-bold text-[#14635C] dark:text-[#78C6B7]">
+                  {quotaStatus.activePlan !== 'none' && quotaStatus.planExpiresAt
+                    ? `${quotaStatus.planTitle || (quotaStatus.activePlan === 'yearly' ? 'سالیانه' : 'ماهانه')} (تا ${formatPersianDate(quotaStatus.planExpiresAt)})`
+                    : 'ندارد'}
+                </span>
+              </div>
               <div className="flex justify-between py-2 border-b border-[var(--border)]">
                 <span className="text-[var(--ink-muted)]">درخواست‌های امروز</span>
                 <span className="font-bold text-[var(--ink)]">
@@ -1372,6 +1620,18 @@ export function AdminDashboardPanel({
               >
                 +۵ اعتبار هدیه (تست)
               </button>
+              {quotaStatus.activePlan !== 'none' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    cancelCompanionSubscription();
+                    onShowToast('اشتراک فعال آزمایشی لغو شد.');
+                  }}
+                  className="sm:col-span-2 min-h-[40px] px-3 rounded-xl bg-[#F9ECE9] dark:bg-[#2B1A18] text-[#9E473C] dark:text-[#E1988E] text-xs font-semibold cursor-pointer"
+                >
+                  لغو اشتراک فعال (تست)
+                </button>
+              )}
             </div>
           </div>
         </div>

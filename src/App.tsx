@@ -4,14 +4,22 @@ import {AppShell} from './components/AppShell';
 import {CalmView} from './components/CalmView';
 import {CompanionView} from './components/CompanionView';
 import {CultureView} from './components/CultureView';
+import {GratitudeReminderBanner} from './components/GratitudeReminderBanner';
 import {GrowthView} from './components/GrowthView';
+import {HeaderAudioControl} from './components/HeaderAudioControl';
 import {ManageView} from './components/ManageView';
 import {MiniSoundBar} from './components/MiniSoundBar';
 import {OfflineBanner} from './components/OfflineBannerAndInstall';
 import {SosCalmModal} from './components/SosCalmModal';
 import {TodayView} from './components/TodayView';
-import {MOOD_OPTIONS, SOUND_TRACKS} from './data/content';
+import {SOUND_TRACKS} from './data/content';
 import {ambientAudio, type AudioPlaybackStatus} from './lib/audioEngine';
+import {getMoodLabel} from './lib/moodStore';
+import {
+  hasLoggedGratitudeToday,
+  sendBrowserGratitudeNotification,
+  shouldTriggerGratitudeReminder,
+} from './lib/gratitudeReminder';
 import {
   applyEitaaSafeAreaCssVars,
   getEitaaWebApp,
@@ -22,6 +30,7 @@ import {
   triggerHaptic,
 } from './lib/eitaaSdk';
 import {
+  activateCompanionSubscription,
   addCompanionCredits,
   clearPendingZarinpalOrder,
   formatToman,
@@ -32,6 +41,7 @@ import {dispatchPaymentNotifications} from './lib/notificationService';
 import {
   DEFAULT_APP_STATE,
   DEFAULT_COMPANION_PREFS,
+  DEFAULT_USER_PROFILE,
   ZERO_VOLUMES,
   createId,
   getTodayKey,
@@ -39,6 +49,7 @@ import {
   saveAppState,
   toPersianDigits,
 } from './lib/storage';
+import {saveStateToServerVault} from './lib/vaultSync';
 import type {
   AppSettings,
   AppState,
@@ -91,13 +102,104 @@ export default function App() {
   const [sleepMinutesLeft, setSleepMinutesLeft] = useState<number | null>(null);
   const sleepTimerRef = useRef<number | null>(null);
 
+  // Smart daily gratitude in-app reminder banner state
+  const [gratitudeBannerMode, setGratitudeBannerMode] = useState<'none' | 'live' | 'preview'>('none');
+
+  // Server vault auto-sync status & loop-safe payload fingerprint
+  const [vaultSyncStatus, setVaultSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const lastVaultPayloadRef = useRef<string>('');
+
   useEffect(() => {
     return ambientAudio.subscribeStatus(setAudioStatus);
   }, []);
 
-  // Persist app state automatically
+  // Smart interval: fires once per day at configured time ONLY if gratitude not logged today
+  useEffect(() => {
+    const checkReminder = () => {
+      if (locked) return;
+      if (shouldTriggerGratitudeReminder(state.settings, state.gratitude)) {
+        const today = getTodayKey();
+        setGratitudeBannerMode('live');
+        setState((prev) => ({
+          ...prev,
+          settings: {
+            ...prev.settings,
+            gratitudeReminderLastDate: today,
+            gratitudeReminderSnoozeUntil: 0,
+          },
+        }));
+        if (state.settings.gratitudeBrowserNotify) {
+          sendBrowserGratitudeNotification();
+        }
+      }
+    };
+    checkReminder();
+    const timer = window.setInterval(checkReminder, 30_000);
+    return () => window.clearInterval(timer);
+  }, [
+    locked,
+    state.settings,
+    state.gratitude,
+  ]);
+
+  // Auto-dismiss live reminder once gratitude is logged today
+  useEffect(() => {
+    if (gratitudeBannerMode === 'live' && hasLoggedGratitudeToday(state.gratitude)) {
+      setGratitudeBannerMode('none');
+    }
+  }, [gratitudeBannerMode, state.gratitude]);
+
+  // Persist app state automatically (always keeps local backup + optional debounced server vault sync)
   useEffect(() => {
     saveAppState(state);
+  }, [state]);
+
+  useEffect(() => {
+    const profile = state.settings.profile;
+    if (!profile || profile.storageMode !== 'server') {
+      return;
+    }
+    const storageKey = profile.storageKey?.trim();
+    if (!storageKey || storageKey.length < 8) return;
+
+    const fingerprint = JSON.stringify({
+      ...state,
+      settings: {
+        ...state.settings,
+        profile: {...profile, lastSyncedAt: undefined},
+      },
+    });
+    if (fingerprint === lastVaultPayloadRef.current) {
+      return;
+    }
+
+    const timer = window.setTimeout(async () => {
+      setVaultSyncStatus('saving');
+      const res = await saveStateToServerVault(storageKey, state);
+      if (res.ok) {
+        lastVaultPayloadRef.current = fingerprint;
+        setVaultSyncStatus('saved');
+        if (res.updatedAt) {
+          setState((prev) => {
+            const curProfile = prev.settings.profile || DEFAULT_USER_PROFILE;
+            if (curProfile.storageMode !== 'server' || curProfile.storageKey !== storageKey) {
+              return prev;
+            }
+            return {
+              ...prev,
+              settings: {
+                ...prev.settings,
+                profile: {...curProfile, lastSyncedAt: res.updatedAt},
+              },
+            };
+          });
+        }
+      } else {
+        setVaultSyncStatus('error');
+      }
+    }, 1800);
+
+    return () => window.clearTimeout(timer);
   }, [state]);
 
   // Sync Tailwind v4 .dark & .large-text classes on <html> + Eitaa header/bg/bottom bar colors
@@ -319,11 +421,22 @@ export default function App() {
 
     if (pStatus === 'success' && pending && (!authority || pending.authority === authority)) {
       if (pending.kind === 'companion' && pending.companion) {
-        addCompanionCredits(pending.companion.credits);
+        const comp = pending.companion;
+        const isSubscription = comp.planId === 'monthly' || comp.planId === 'yearly';
+        if (isSubscription && (comp.planId === 'monthly' || comp.planId === 'yearly')) {
+          activateCompanionSubscription(
+            comp.planId,
+            comp.packageTitle,
+            Boolean(comp.unlimited),
+            comp.credits,
+          );
+        } else {
+          addCompanionCredits(comp.credits);
+        }
         recordSandboxTransaction({
           psychologistId: 'companion_credits',
           psychologistName: 'بخش همراه آرامش',
-          packageTitle: pending.companion.packageTitle,
+          packageTitle: comp.packageTitle,
           amountToman: pending.amountToman,
           gateway: 'zarinpal',
           gatewayLabel: 'درگاه آزمایشی زرین‌پال',
@@ -331,11 +444,13 @@ export default function App() {
           trackingCode: refId,
           authority: pending.authority,
         });
-        const msg = `پرداخت زرین‌پال تأیید شد. ${toPersianDigits(pending.companion.credits)} درخواست اضافه به بخش همراه افزوده شد. کد پیگیری: ${toPersianDigits(refId)}`;
+        const msg = isSubscription
+          ? `پرداخت زرین‌پال تأیید شد. اشتراک «${comp.packageTitle}» با موفقیت فعال شد. کد پیگیری: ${toPersianDigits(refId)}`
+          : `پرداخت زرین‌پال تأیید شد. ${toPersianDigits(comp.credits)} درخواست اضافه به بخش همراه افزوده شد. کد پیگیری: ${toPersianDigits(refId)}`;
         setPaymentCallbackNotice({ok: true, text: msg});
         setActiveTab('companion');
         void dispatchPaymentNotifications({
-          title: 'شارژ بخش همراه موفق',
+          title: isSubscription ? 'فعال‌سازی اشتراک همراه' : 'شارژ بخش همراه موفق',
           message: msg,
           trackingCode: refId,
           channels: {inAppAlert: true, eitaa: true, sms: false, browser: true},
@@ -520,15 +635,16 @@ export default function App() {
     });
   }, [soundVolumes, soundMuted, soundPaused, handleStopAllSounds]);
 
-  const handleStartNightMode = () => {
-    setState((prev) => ({
-      ...prev,
-      settings: {...prev.settings, theme: 'dark'},
-    }));
-    setCompanionMode('night-3am');
-    handleApplyMix({rain: 0.45});
-    handleJump('companion', 'chat');
-  };
+  const rainActive = (soundVolumes.rain || 0) > 0 && !soundPaused && !soundMuted;
+
+  const handleToggleRainSound = useCallback(() => {
+    const isOn = (soundVolumes.rain || 0) > 0 && !soundPaused && !soundMuted;
+    handleVolumeChange('rain', isOn ? 0 : 0.45);
+  }, [soundVolumes, soundPaused, soundMuted, handleVolumeChange]);
+
+  const handleToggleSleepTimer30 = useCallback(() => {
+    setSleepMinutesLeft((prev) => (prev !== null ? null : 30));
+  }, []);
 
   const handleUpdateSettings = (patch: Partial<AppSettings>) => {
     setState((prev) => ({
@@ -553,7 +669,7 @@ export default function App() {
   const memorySummary = useMemo(() => {
     if (!state.settings.shareMoodMemory) return '';
     const recent = state.moods.slice(0, 3).map((m) => {
-      const label = MOOD_OPTIONS.find((x) => x.id === m.mood)?.label || m.mood;
+      const label = getMoodLabel(m.mood);
       return m.trigger ? `${label} (${m.trigger})` : label;
     });
     return recent.length > 0 ? `حال‌های اخیر کاربر: ${recent.join('، ')}` : '';
@@ -631,6 +747,25 @@ export default function App() {
   return (
     <>
       <OfflineBanner />
+      {gratitudeBannerMode !== 'none' && (
+        <GratitudeReminderBanner
+          reminderTime={state.settings.gratitudeReminderTime || '21:00'}
+          isPreview={gratitudeBannerMode === 'preview'}
+          onLogNow={() => {
+            setGratitudeBannerMode('none');
+            handleJump('growth', 'gratitude');
+          }}
+          onSnooze={() => {
+            setGratitudeBannerMode('none');
+            if (gratitudeBannerMode === 'live') {
+              handleUpdateSettings({
+                gratitudeReminderSnoozeUntil: Date.now() + 15 * 60 * 1000,
+              });
+            }
+          }}
+          onDismiss={() => setGratitudeBannerMode('none')}
+        />
+      )}
       {paymentCallbackNotice && (
         <div
           className={`fixed top-3 left-3 right-3 z-[80] mx-auto max-w-xl rounded-2xl border px-4 py-3 text-xs font-semibold shadow-lg flex items-start justify-between gap-3 ${
@@ -664,16 +799,48 @@ export default function App() {
         }}
         showCulture={state.settings.modules.culture}
         showExperts={state.settings.modules.experts}
+        audioControl={
+          <HeaderAudioControl
+            volumes={soundVolumes}
+            masterVolume={soundMasterVolume}
+            paused={soundPaused}
+            muted={soundMuted}
+            audioStatus={audioStatus}
+            sleepMinutesLeft={sleepMinutesLeft}
+            onVolumeChange={handleVolumeChange}
+            onMasterVolumeChange={handleMasterVolumeChange}
+            onTogglePlayPause={handleToggleSoundPlayPause}
+            onToggleMute={handleToggleMute}
+            onUnlockAudio={handleUnlockAudio}
+            onApplyMix={handleApplyMix}
+            onStopAll={handleStopAllSounds}
+            onSetSleepTimer={setSleepMinutesLeft}
+            onOpenFullMixer={() => handleJump('calm', 'sound')}
+          />
+        }
       >
         {activeTab === 'today' && (
           <TodayView
             state={state}
             onLogMood={handleLogMood}
+            onUpdateMood={(id, patch) =>
+              setState((prev) => ({
+                ...prev,
+                moods: prev.moods.map((m) => (m.id === id ? {...m, ...patch} : m)),
+              }))
+            }
+            onDeleteMood={(id) =>
+              setState((prev) => ({
+                ...prev,
+                moods: prev.moods.filter((m) => m.id !== id),
+              }))
+            }
             onOpenSos={(view) => {
               setSosView(view);
               setSosOpen(true);
             }}
-            onStartNightMode={handleStartNightMode}
+            rainActive={rainActive}
+            onToggleRainSound={handleToggleRainSound}
             onTogglePlanDay={handleTogglePlanDay}
             onJump={handleJump}
             onToggleMedication={() =>
@@ -716,20 +883,16 @@ export default function App() {
             onChangeNewsDietTime={(newsDietNightTime) =>
               handleUpdateSettings({newsDietNightTime})
             }
-            onSaveBrainDumpAndPlay={(entry) => {
+            onSaveBrainDump={(entry) => {
               setState((prev) => ({
                 ...prev,
                 brainDumps: [entry, ...prev.brainDumps],
                 pet: awardPoints(prev, 6),
               }));
-              handleApplyMix({rain: 0.45});
-              setSleepMinutesLeft(30);
             }}
             onStartBreath={(presetId) => handleJump('calm', 'breath', presetId)}
-            onStartRainNight={() => {
-              handleApplyMix({rain: 0.45});
-              setSleepMinutesLeft(30);
-            }}
+            onToggleSleepTimer30={handleToggleSleepTimer30}
+            sleepTimerActive={sleepMinutesLeft !== null}
           />
         )}
 
@@ -778,7 +941,6 @@ export default function App() {
             activeMode={companionMode}
             onChangeMode={(mode) => {
               setCompanionMode(mode);
-              if (mode === 'night-3am') handleUpdateSettings({theme: 'dark'});
             }}
             onJump={handleJump}
           />
@@ -834,6 +996,12 @@ export default function App() {
           <GrowthView
             state={state}
             initialSubTab={subTarget.tab === 'growth' ? subTarget.sub : undefined}
+            onUpdateMood={(id, patch) =>
+              setState((prev) => ({
+                ...prev,
+                moods: prev.moods.map((m) => (m.id === id ? {...m, ...patch} : m)),
+              }))
+            }
             onDeleteMood={(id) =>
               setState((prev) => ({...prev, moods: prev.moods.filter((m) => m.id !== id)}))
             }
@@ -877,6 +1045,12 @@ export default function App() {
                 pet: awardPoints(prev, 5),
               }))
             }
+            onUpdateWorry={(id, patch) =>
+              setState((prev) => ({
+                ...prev,
+                worryItems: prev.worryItems.map((w) => (w.id === id ? {...w, ...patch} : w)),
+              }))
+            }
             onToggleWorryResolved={(id) =>
               setState((prev) => ({
                 ...prev,
@@ -889,6 +1063,12 @@ export default function App() {
               setState((prev) => ({
                 ...prev,
                 worryItems: prev.worryItems.filter((w) => w.id !== id),
+              }))
+            }
+            onClearResolvedWorries={() =>
+              setState((prev) => ({
+                ...prev,
+                worryItems: prev.worryItems.filter((w) => !w.resolved),
               }))
             }
             onChangeWorryTime={(worryTime) => handleUpdateSettings({worryTime})}
@@ -944,6 +1124,18 @@ export default function App() {
                 pet: awardPoints(prev, 10),
               }))
             }
+            onUpdateCbt={(id, patch) =>
+              setState((prev) => ({
+                ...prev,
+                cbt: prev.cbt.map((item) => (item.id === id ? {...item, ...patch} : item)),
+              }))
+            }
+            onDeleteCbt={(id) =>
+              setState((prev) => ({
+                ...prev,
+                cbt: prev.cbt.filter((item) => item.id !== id),
+              }))
+            }
             onAddScreening={(record) =>
               setState((prev) => ({
                 ...prev,
@@ -982,6 +1174,8 @@ export default function App() {
                 ),
               }))
             }
+            onUpdateSettings={handleUpdateSettings}
+            onPreviewGratitudeReminder={() => setGratitudeBannerMode('preview')}
             onJump={handleJump}
           />
         )}
@@ -1005,6 +1199,14 @@ export default function App() {
               setState((prev) => ({
                 ...prev,
                 customAffirmations: [item, ...prev.customAffirmations],
+              }))
+            }
+            onUpdateCustomAffirmation={(id, patch) =>
+              setState((prev) => ({
+                ...prev,
+                customAffirmations: prev.customAffirmations.map((a) =>
+                  a.id === id ? {...a, ...patch} : a,
+                ),
               }))
             }
             onDeleteCustomAffirmation={(id) =>
@@ -1039,16 +1241,61 @@ export default function App() {
                 estekharehHistory: [entry, ...prev.estekharehHistory],
               }))
             }
-            onMarkAnnouncementRead={(id) =>
+            onUpdateEstekhareh={(id, patch) =>
               setState((prev) => ({
                 ...prev,
-                readAnnouncementIds: prev.readAnnouncementIds?.includes(id)
-                  ? prev.readAnnouncementIds
-                  : [...(prev.readAnnouncementIds || []), id],
+                estekharehHistory: prev.estekharehHistory.map((e) =>
+                  e.id === id ? {...e, ...patch, updatedAt: new Date().toISOString()} : e,
+                ),
               }))
             }
-            onToggleLargeText={() =>
-              handleUpdateSettings({largeText: !state.settings.largeText})
+            onDeleteEstekhareh={(id) =>
+              setState((prev) => ({
+                ...prev,
+                estekharehHistory: prev.estekharehHistory.filter((e) => e.id !== id),
+              }))
+            }
+            onClearEstekharehHistory={() =>
+              setState((prev) => ({
+                ...prev,
+                estekharehHistory: [],
+              }))
+            }
+            onAddHafezHistory={(entry) =>
+              setState((prev) => ({
+                ...prev,
+                hafezHistory: [entry, ...(prev.hafezHistory || [])],
+              }))
+            }
+            onUpdateHafezHistory={(id, patch) =>
+              setState((prev) => ({
+                ...prev,
+                hafezHistory: (prev.hafezHistory || []).map((h) =>
+                  h.id === id ? {...h, ...patch, updatedAt: new Date().toISOString()} : h,
+                ),
+              }))
+            }
+            onDeleteHafezHistory={(id) =>
+              setState((prev) => ({
+                ...prev,
+                hafezHistory: (prev.hafezHistory || []).filter((h) => h.id !== id),
+              }))
+            }
+            onClearHafezHistory={() =>
+              setState((prev) => ({
+                ...prev,
+                hafezHistory: [],
+              }))
+            }
+            onToggleAnnouncementRead={(id) =>
+              setState((prev) => {
+                const cur = prev.readAnnouncementIds || [];
+                const exists = cur.includes(id);
+                return {
+                  ...prev,
+                  readAnnouncementIds: exists ? cur.filter((x) => x !== id) : [...cur, id],
+                };
+              })
             }
             onJump={handleJump}
           />
@@ -1121,10 +1368,18 @@ export default function App() {
                     ...DEFAULT_APP_STATE.settings.modules,
                     ...imported.settings?.modules,
                   },
+                  profile: {
+                    ...DEFAULT_USER_PROFILE,
+                    ...imported.settings?.profile,
+                  },
                 },
               })
             }
             onLockNow={() => setLocked(true)}
+            onPreviewGratitudeReminder={() => setGratitudeBannerMode('preview')}
+            onJump={handleJump}
+            syncStatus={vaultSyncStatus}
+            onSyncStatusChange={setVaultSyncStatus}
           />
         )}
       </AppShell>

@@ -64,3 +64,19 @@ export async function deleteVoiceMemory(id: string): Promise<void> {
     tx.onerror = () => reject(tx.error || new Error('Delete failed'));
   });
 }
+
+export async function updateVoiceMemoryTitle(id: string, title: string): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    const getReq = store.get(id);
+    getReq.onsuccess = () => {
+      const existing = getReq.result as StoredVoiceMemory | undefined;
+      if (!existing) return;
+      store.put({...existing, title});
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Update failed'));
+  });
+}

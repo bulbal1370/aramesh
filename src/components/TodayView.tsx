@@ -3,34 +3,35 @@ import {
   ArrowLeft,
   CalendarHeart,
   Check,
-  LifeBuoy,
-  Moon,
   Pill,
   RefreshCw,
   SunMedium,
 } from 'lucide-react';
 import {
   DAILY_CALM_CARDS,
-  MOOD_OPTIONS,
   SEVEN_DAY_PLANS,
-  TRIGGER_TAGS,
 } from '../data/content';
 import {getTodayKey, toPersianDigits} from '../lib/storage';
-import type {AppState, BrainDumpEntry, LifePathId, MoodId, NavTab, TriggerTag} from '../types';
+import type {AppState, BrainDumpEntry, LifePathId, MoodEntry, MoodId, NavTab, TriggerTag} from '../types';
 import {AppDirectoryGrid} from './AppDirectoryGrid';
 import {AppFeatureSlider} from './AppFeatureSlider';
 import {DailyRoutines} from './DailyRoutines';
 import {DailyWellbeingStrip} from './DailyWellbeingStrip';
+import {MoodCheckinCard} from './MoodCheckinCard';
 import {PathwayPanel} from './PathwayPanel';
+import {RelatedSectionsBar} from './RelatedSectionsBar';
 import {SeasonalChallengeCard} from './SeasonalChallengeCard';
 
 interface TodayViewProps {
   state: AppState;
   onLogMood: (mood: MoodId, trigger?: TriggerTag, note?: string) => void;
+  onUpdateMood: (id: string, patch: Partial<Pick<MoodEntry, 'mood' | 'trigger' | 'note'>>) => void;
+  onDeleteMood: (id: string) => void;
   onOpenSos: (view: 'sos' | 'winddown') => void;
-  onStartNightMode: () => void;
+  rainActive: boolean;
+  onToggleRainSound: () => void;
   onTogglePlanDay: (day: number) => void;
-  onJump: (tab: NavTab, subTab?: string) => void;
+  onJump: (tab: NavTab, subTab?: string, preset?: string) => void;
   onToggleMedication: () => void;
   onSelectPath: (path: LifePathId) => void;
   onToggleLargeText: () => void;
@@ -38,24 +39,21 @@ interface TodayViewProps {
   onCompleteMicroStep: () => void;
   onToggleNewsDiet: () => void;
   onChangeNewsDietTime: (time: string) => void;
-  onSaveBrainDumpAndPlay: (entry: BrainDumpEntry) => void;
+  onSaveBrainDump: (entry: BrainDumpEntry) => void;
   onStartBreath: (presetId: string) => void;
-  onStartRainNight: () => void;
+  onToggleSleepTimer30: () => void;
+  sleepTimerActive: boolean;
 }
 
-function getGreeting(): string {
-  const h = new Date().getHours();
-  if (h >= 5 && h < 12) return 'صبح بخیر';
-  if (h >= 12 && h < 17) return 'ظهر و عصر بخیر';
-  if (h >= 17 && h < 22) return 'غروب بخیر';
-  return 'شب بخیر';
-}
 
 export function TodayView({
   state,
   onLogMood,
+  onUpdateMood,
+  onDeleteMood,
   onOpenSos,
-  onStartNightMode,
+  rainActive,
+  onToggleRainSound,
   onTogglePlanDay,
   onJump,
   onToggleMedication,
@@ -65,175 +63,41 @@ export function TodayView({
   onCompleteMicroStep,
   onToggleNewsDiet,
   onChangeNewsDietTime,
-  onSaveBrainDumpAndPlay,
+  onSaveBrainDump,
   onStartBreath,
-  onStartRainNight,
+  onToggleSleepTimer30,
+  sleepTimerActive,
 }: TodayViewProps) {
-  const [selectedMood, setSelectedMood] = useState<MoodId | null>(null);
-  const [selectedTrigger, setSelectedTrigger] = useState<TriggerTag | undefined>(undefined);
-  const [moodNote, setMoodNote] = useState('');
-  const [loggedFeedback, setLoggedFeedback] = useState(false);
   const [dailyPane, setDailyPane] = useState<'routines' | 'path' | 'night'>('routines');
   const [cardIndex, setCardIndex] = useState(() => new Date().getDate() % DAILY_CALM_CARDS.length);
 
-  const greeting = getGreeting();
   const todayKey = getTodayKey();
-  const latestMood = state.moods[0];
-  const latestMoodMeta = latestMood
-    ? MOOD_OPTIONS.find((m) => m.id === latestMood.mood)
-    : undefined;
   const currentCard = DAILY_CALM_CARDS[cardIndex % DAILY_CALM_CARDS.length];
   const medTakenToday = state.settings.medicationTakenDate === todayKey;
 
-  const handleSaveMood = () => {
-    if (!selectedMood) return;
-    onLogMood(selectedMood, selectedTrigger, moodNote.trim() || undefined);
-    setLoggedFeedback(true);
-    setSelectedMood(null);
-    setSelectedTrigger(undefined);
-    setMoodNote('');
-    window.setTimeout(() => setLoggedFeedback(false), 3200);
-  };
-
-  // Gentle personalized 1-line next-step suggestion based on latest mood
-  const rec =
-    latestMood?.mood === 'anxious'
-      ? {label: 'پیشنهاد الان برای رفع نگرانی: تنفس ۴-۶ (۲ دقیقه)', btn: 'شروع تنفس', tab: 'calm' as NavTab, sub: 'breath'}
-      : latestMood?.mood === 'tired'
-        ? {label: 'پیشنهاد الان برای خستگی: بازی آرام یا صدای باران', btn: 'ورود به آرامش', tab: 'calm' as NavTab, sub: 'focus'}
-        : latestMood?.mood === 'numb'
-          ? {label: 'پیشنهاد الان برای سبک‌تر شدن: درددل کوتاه با همراه', btn: 'شروع گفتگو', tab: 'companion' as NavTab, sub: 'chat'}
-          : latestMood?.mood === 'grateful'
-            ? {label: 'پیشنهاد الان: این حس خوب را در شکرگزاری نگه دار', btn: 'ثبت شکرگزاری', tab: 'growth' as NavTab, sub: 'gratitude'}
-            : {label: 'پیشنهاد امروز: یک قدم کوتاه در بازی‌های آرامش یا تنفس', btn: 'باز کردن بازی‌ها', tab: 'calm' as NavTab, sub: 'focus'};
-
   return (
-    <div className="space-y-8 animate-enter">
+    <div className="space-y-5 sm:space-y-7 animate-enter">
       {/* 1. Full-Capability Soothing Hero Slider with Catchy Practical Slogans */}
       <AppFeatureSlider onJump={onJump} />
 
-      {/* 2. Fast Calm Mood Check-in + Quick Emergency / Night Bar */}
-      <section className="sanctuary-surface rounded-3xl p-5 sm:p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-semibold text-[#14635C] dark:text-[#78C6B7]">
-              {greeting} ·{' '}
-              {new Intl.DateTimeFormat('fa-IR', {
-                weekday: 'long',
-                day: 'numeric',
-                month: 'long',
-              }).format(new Date())}
-            </p>
-            <h2 className="text-lg sm:text-xl font-bold text-[var(--ink)] mt-0.5">
-              الان حالت چطور است؟
-            </h2>
-          </div>
+      {/* 2. Redesigned Independent Mood Check-in + Full CRUD Management */}
+      <MoodCheckinCard
+        moods={state.moods}
+        hidePrivateNotes={state.settings.hidePrivateNotes}
+        onLogMood={onLogMood}
+        onUpdateMood={onUpdateMood}
+        onDeleteMood={onDeleteMood}
+        onJump={onJump}
+      />
 
-          <div className="flex flex-wrap gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => onOpenSos('sos')}
-              className="min-h-[40px] px-4 inline-flex items-center gap-1.5 rounded-xl bg-[#B84237] text-white text-xs font-bold cursor-pointer hover:bg-[#9E352B]"
-            >
-              <LifeBuoy className="h-4 w-4" />
-              <span>کمک فوری (۹۰ ثانیه)</span>
-            </button>
-            <button
-              type="button"
-              onClick={onStartNightMode}
-              className="min-h-[40px] px-4 inline-flex items-center gap-1.5 rounded-xl bg-[#221F1A] dark:bg-[#2A3B37] text-white text-xs font-semibold cursor-pointer hover:opacity-90"
-            >
-              <Moon className="h-4 w-4" />
-              <span>حالت شب و باران</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-          {MOOD_OPTIONS.map((m) => {
-            const active = selectedMood === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setSelectedMood(active ? null : m.id)}
-                className={`min-h-[46px] px-2.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border whitespace-nowrap ${
-                  active
-                    ? `${m.softClass} ${m.textClass} border-current shadow-sm`
-                    : 'bg-[#FAF6F0] dark:bg-[#202D2A] text-[#5C5347] dark:text-[#B6C2BC] border-transparent hover:border-[#C8BFB0]'
-                }`}
-              >
-                {m.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {selectedMood && (
-          <div className="space-y-3 pt-2 animate-enter">
-            <p className="text-xs text-[var(--ink-muted)]">علتش بیشتر چی بوده؟ (اختیاری)</p>
-            <div className="flex flex-wrap gap-1.5">
-              {TRIGGER_TAGS.map((tag) => {
-                const active = selectedTrigger === tag;
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() => setSelectedTrigger(active ? undefined : tag)}
-                    className={`min-h-[34px] px-3 rounded-lg text-xs cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716] font-semibold'
-                        : 'bg-[#F2EBE0] dark:bg-[#202D2A] text-[var(--ink-secondary)]'
-                    }`}
-                  >
-                    {tag}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="text"
-                value={moodNote}
-                onChange={(e) => setMoodNote(e.target.value)}
-                placeholder="یک توضیح کوتاه اگر دوست داری..."
-                className="flex-1 min-h-[44px] rounded-xl border border-[var(--border)] bg-[#FAF6F0] dark:bg-[#101716] px-3.5 text-sm"
-              />
-              <button
-                type="button"
-                onClick={handleSaveMood}
-                className="min-h-[44px] px-6 rounded-xl bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716] text-sm font-bold cursor-pointer whitespace-nowrap"
-              >
-                ذخیره حال امروز
-              </button>
-            </div>
-          </div>
-        )}
-
-        <div className="pt-3 border-t border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-          <p className="text-[var(--ink-secondary)]">
-            {loggedFeedback ? (
-              <span className="font-bold text-[#14635C] dark:text-[#78C6B7]">
-                حالت با موفقیت ثبت شد!
-              </span>
-            ) : latestMoodMeta ? (
-              <>
-                آخرین ثبت: <strong>{latestMoodMeta.label}</strong> · {rec.label}
-              </>
-            ) : (
-              rec.label
-            )}
-          </p>
-          <button
-            type="button"
-            onClick={() => onJump(loggedFeedback ? 'growth' : rec.tab, loggedFeedback ? 'mood' : rec.sub)}
-            className="inline-flex items-center gap-1 font-bold text-[#14635C] dark:text-[#78C6B7] cursor-pointer whitespace-nowrap self-start sm:self-auto"
-          >
-            <span>{loggedFeedback ? 'دیدن در نمودار رشد' : rec.btn}</span>
-            <ArrowLeft className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </section>
+      <RelatedSectionsBar
+        sectionKey="today:mood"
+        title="پیشنهاد مرتبط با حالِ من"
+        onJump={onJump}
+        showCulture={state.settings.modules.culture}
+        showExperts={state.settings.modules.experts}
+        showStories={state.settings.modules.stories}
+      />
 
       {/* 3. Clean 6-Category Complete App Directory (EVERY feature organized & 1-tap reachable!) */}
       <AppDirectoryGrid
@@ -251,19 +115,19 @@ export function TodayView({
             <span>برنامه‌ی روزانه‌ی من</span>
           </h2>
 
-          <div className="flex flex-wrap gap-1.5 p-1 rounded-xl bg-[#F2EBE0] dark:bg-[#202D2A] self-start sm:self-auto">
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#F2EBE0] dark:bg-[#202D2A] overflow-x-auto no-scrollbar w-full sm:w-auto">
             {(
               [
-                {id: 'routines', label: 'روتین و قدم‌های امروز'},
-                {id: 'path', label: 'مسیر زندگی و چالش فصل'},
-                {id: 'night', label: 'ابزار شب و رژیم اخبار'},
+                {id: 'routines', label: 'روتین روزانه'},
+                {id: 'path', label: 'مسیر زندگی'},
+                {id: 'night', label: 'آرام‌سازی ذهن'},
               ] as const
             ).map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setDailyPane(t.id)}
-                className={`min-h-[38px] px-3.5 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                className={`min-h-[38px] px-3.5 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 flex-1 sm:flex-initial ${
                   dailyPane === t.id
                     ? 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716]'
                     : 'text-[var(--ink-secondary)]'
@@ -278,8 +142,11 @@ export function TodayView({
         {dailyPane === 'routines' && (
           <div className="space-y-5 animate-enter">
             <DailyRoutines
+              rainActive={rainActive}
+              sleepTimerActive={sleepTimerActive}
               onStartBreath={onStartBreath}
-              onStartRainNight={onStartRainNight}
+              onToggleRainSound={onToggleRainSound}
+              onToggleSleepTimer30={onToggleSleepTimer30}
               onJump={onJump}
             />
 
@@ -399,6 +266,14 @@ export function TodayView({
                 </p>
               </div>
             </div>
+            <RelatedSectionsBar
+              sectionKey="today:routines"
+              title="بعد از مرور روتین روزانه"
+              onJump={onJump}
+              showCulture={state.settings.modules.culture}
+              showExperts={state.settings.modules.experts}
+              showStories={state.settings.modules.stories}
+            />
           </div>
         )}
 
@@ -415,11 +290,19 @@ export function TodayView({
               onUpdateSeniorCall={onUpdateSeniorCall}
               onJump={onJump}
             />
+            <RelatedSectionsBar
+              sectionKey="today:path"
+              title="بخش‌های مرتبط با مسیر زندگی تو"
+              onJump={onJump}
+              showCulture={state.settings.modules.culture}
+              showExperts={state.settings.modules.experts}
+              showStories={state.settings.modules.stories}
+            />
           </div>
         )}
 
         {dailyPane === 'night' && (
-          <div className="animate-enter">
+          <div className="space-y-4 animate-enter">
             <DailyWellbeingStrip
               microStepDoneToday={state.settings.microStepDoneDate === todayKey}
               newsDietEnabled={state.settings.newsDietEnabled}
@@ -428,7 +311,15 @@ export function TodayView({
               onCompleteMicroStep={onCompleteMicroStep}
               onToggleNewsDiet={onToggleNewsDiet}
               onChangeNewsDietTime={onChangeNewsDietTime}
-              onSaveBrainDumpAndPlay={onSaveBrainDumpAndPlay}
+              onSaveBrainDump={onSaveBrainDump}
+            />
+            <RelatedSectionsBar
+              sectionKey="today:tools"
+              title="بخش‌های مرتبط با آرام‌سازی ذهن"
+              onJump={onJump}
+              showCulture={state.settings.modules.culture}
+              showExperts={state.settings.modules.experts}
+              showStories={state.settings.modules.stories}
             />
           </div>
         )}

@@ -1,11 +1,14 @@
 import {useState} from 'react';
-import {Check, Moon, Play, Sun} from 'lucide-react';
+import {Check, CloudRain, Moon, Play, Sun, Timer} from 'lucide-react';
 import {toPersianDigits} from '../lib/storage';
 import type {NavTab} from '../types';
 
 interface DailyRoutinesProps {
+  rainActive: boolean;
+  sleepTimerActive: boolean;
   onStartBreath: (presetId: string) => void;
-  onStartRainNight: () => void;
+  onToggleRainSound: () => void;
+  onToggleSleepTimer30: () => void;
   onJump: (tab: NavTab, subTab?: string) => void;
 }
 
@@ -27,8 +30,11 @@ const EVENING_STEPS = [
 ];
 
 export function DailyRoutines({
+  rainActive,
+  sleepTimerActive,
   onStartBreath,
-  onStartRainNight,
+  onToggleRainSound,
+  onToggleSleepTimer30,
   onJump,
 }: DailyRoutinesProps) {
   const isEvening = new Date().getHours() >= 18 || new Date().getHours() < 5;
@@ -164,11 +170,29 @@ export function DailyRoutines({
             <>
               <button
                 type="button"
-                onClick={onStartRainNight}
-                className="min-h-[40px] px-4 rounded-xl bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                onClick={onToggleRainSound}
+                aria-pressed={rainActive}
+                className={`min-h-[40px] px-4 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  rainActive
+                    ? 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716]'
+                    : 'bg-[#E2F1EE] dark:bg-[#1B332E] text-[#14534A] dark:text-[#78C6B7]'
+                }`}
               >
-                <Play className="h-3.5 w-3.5" />
-                <span>پخش صدای باران + تایمر خواب</span>
+                <CloudRain className="h-3.5 w-3.5" />
+                <span>{rainActive ? 'قطع صدای باران' : 'پخش صدای باران'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onToggleSleepTimer30}
+                aria-pressed={sleepTimerActive}
+                className={`min-h-[40px] px-4 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  sleepTimerActive
+                    ? 'bg-[#9E6A1C] dark:bg-[#E3BE7A] text-white dark:text-[#1D160B]'
+                    : 'bg-[#FBF2E1] dark:bg-[#2B2316] text-[#9E6A1C] dark:text-[#E3BE7A]'
+                }`}
+              >
+                <Timer className="h-3.5 w-3.5" />
+                <span>{sleepTimerActive ? 'لغو تایمر خواب' : 'تایمر خواب (۳۰ دقیقه)'}</span>
               </button>
               <button
                 type="button"
