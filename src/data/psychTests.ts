@@ -1,3 +1,10 @@
+import {
+  ENNEAGRAM_TYPES,
+  EXTRA_PSYCH_TESTS,
+  MBTI_TYPE_DESCRIPTIONS,
+  RIASEC_CAREER_SUGGESTIONS,
+} from './psychTestsExtra';
+
 export type PsychTestCategoryId =
   | 'clinical'
   | 'sleep_energy'
@@ -50,7 +57,14 @@ export interface PsychTestDefinition {
   reference: string;
   timeframeHint: string;
   durationMin: number;
-  scoringKind: 'sum' | 'big5' | 'attachment';
+  scoringKind:
+    | 'sum'
+    | 'big5'
+    | 'attachment'
+    | 'values'
+    | 'mbti'
+    | 'enneagram'
+    | 'riasec';
   recommendedPlan: 'anxiety' | 'mood' | 'balance';
   options: PsychTestOption[];
   subscales: PsychTestSubscale[];
@@ -77,7 +91,15 @@ export interface PsychTestResultRecord {
   testCode: string;
   testTitle: string;
   category: PsychTestCategoryId;
-  scoringKind: 'sum' | 'big5' | 'attachment';
+  scoringKind:
+    | 'sum'
+    | 'big5'
+    | 'attachment'
+    | 'values'
+    | 'mbti'
+    | 'enneagram'
+    | 'riasec';
+  resultCode?: string;
   totalScore: number;
   maxScore: number;
   percent: number;
@@ -169,7 +191,7 @@ const SCALE_ISI_0_4: PsychTestOption[] = [
   {value: 4, label: 'بسیار شدید'},
 ];
 
-export const PSYCH_TESTS: PsychTestDefinition[] = [
+const BASE_PSYCH_TESTS: PsychTestDefinition[] = [
   // ---------- 1. CLINICAL ----------
   {
     id: 'gad7',
@@ -1060,6 +1082,16 @@ export const PSYCH_TESTS: PsychTestDefinition[] = [
   },
 ];
 
+export const PSYCH_TESTS: PsychTestDefinition[] = [
+  ...BASE_PSYCH_TESTS,
+  ...EXTRA_PSYCH_TESTS,
+];
+
+function toFaDigits(num: number): string {
+  const map = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+  return String(num).replace(/\d/g, (d) => map[Number(d)] || d);
+}
+
 export function scorePsychTest(
   test: PsychTestDefinition,
   answers: number[],
@@ -1106,6 +1138,7 @@ export function scorePsychTest(
 
   let band = test.bands.find((b) => totalScore <= b.maxScore) || test.bands[test.bands.length - 1];
   let attachmentQuadrant: PsychTestResultRecord['attachmentQuadrant'];
+  let resultCode: string | undefined;
 
   if (test.scoringKind === 'attachment') {
     const anx = subscales.find((s) => s.id === 'anxiety')?.percent ?? 0;
@@ -1173,7 +1206,7 @@ export function scorePsychTest(
       maxScore,
       label: `ویژگی برجسته: ${top.label}`,
       tone: 'calm',
-      summary: `در نیمرخ شخصیت تو، بعدهای «${top.label}» (${top.percent}٪) و «${second.label}» (${second.percent}٪) پررنگ‌تر هستند. بعد «${lowest.label}» (${lowest.percent}٪) کمترین شدت را دارد.`,
+      summary: `در نیمرخ شخصیت تو، بعدهای «${top.label}» (${toFaDigits(top.percent)}٪) و «${second.label}» (${toFaDigits(second.percent)}٪) پررنگ‌تر هستند. بعد «${lowest.label}» (${toFaDigits(lowest.percent)}٪) شدت کمتری دارد.`,
       strengths: [
         `${top.label}: ${top.description}`,
         `${second.label}: ${second.description}`,
@@ -1183,7 +1216,91 @@ export function scorePsychTest(
       ],
       steps: [
         `در پروژه‌ها و روابط از قدرت «${top.label}» خود بیشتر بهره ببر.`,
-        'هر شش ماه یک بار می‌توانی این نیمرخ را دوباره بسنجی و تغییرهایت را ببینی.',
+        'نتیجه توصیفی از گرایش‌های فعلی توست، نه برچسبی قطعی؛ هر چند ماه می‌توانی دوباره بررسی‌اش کنی.',
+      ],
+    };
+  } else if (test.scoringKind === 'mbti') {
+    const ei = subscales.find((s) => s.id === 'ei')?.percent ?? 50;
+    const sn = subscales.find((s) => s.id === 'sn')?.percent ?? 50;
+    const tf = subscales.find((s) => s.id === 'tf')?.percent ?? 50;
+    const jp = subscales.find((s) => s.id === 'jp')?.percent ?? 50;
+    const code = `${ei >= 50 ? 'E' : 'I'}${sn >= 50 ? 'S' : 'N'}${tf >= 50 ? 'T' : 'F'}${jp >= 50 ? 'J' : 'P'}`;
+    resultCode = code;
+    const desc = MBTI_TYPE_DESCRIPTIONS[code] || {
+      title: 'ترجیح ترکیبی',
+      summary: 'پاسخ‌های تو ترکیبی انعطاف‌پذیر از ترجیحات روزمره را نشان می‌دهند.',
+      strengths: ['انعطاف در شرایط مختلف'],
+      tip: 'برای شناخت دقیق‌تر، مدل پنج عامل بزرگ (NEO) را نیز انجام بده.',
+    };
+    band = {
+      maxScore,
+      label: `${code} · ${desc.title}`,
+      tone: 'calm',
+      summary: `${desc.summary} (یادآوری: MBTI برای تأمل و گفت‌وگو جذاب است، اما اعتبار علمی‌اش از پنج عامل بزرگ کمتر است.)`,
+      strengths: desc.strengths,
+      watchPoints: ['هیچ تیپی بر دیگری برتری ندارد و ترجیحات با تجربه و موقعیت تغییر می‌کنند.'],
+      steps: [
+        desc.tip,
+        'برای تحلیل علمی‌تر شخصیت، ترکیب پنج عامل بزرگ (NEO)، VIA و سبک دلبستگی را امتحان کن.',
+      ],
+    };
+  } else if (test.scoringKind === 'enneagram') {
+    const sorted = [...subscales].sort((a, b) => b.percent - a.percent);
+    const top = sorted[0];
+    const wing = sorted[1];
+    const info = ENNEAGRAM_TYPES[top.id] || ENNEAGRAM_TYPES.t1;
+    const wingInfo = ENNEAGRAM_TYPES[wing.id];
+    resultCode = `تیپ ${toFaDigits(info.num)}`;
+    band = {
+      maxScore,
+      label: `${info.title}${wingInfo ? ` · گرایش نزدیک: تیپ ${toFaDigits(wingInfo.num)}` : ''}`,
+      tone: 'calm',
+      summary: `${info.core} (یادآوری: انیاگرام ابزاری الهام‌بخش برای تأمل شخصی است، اما پشتوانه‌ی پژوهشی ضعیفی دارد.)`,
+      strengths: [
+        info.strength,
+        ...(wingInfo ? [`ویژگی همراه از تیپ ${toFaDigits(wingInfo.num)}: ${wingInfo.strength}`] : []),
+      ],
+      watchPoints: ['از این الگو برای برچسب زدن به خود یا دیگران استفاده نکن.'],
+      steps: [
+        info.growthTip,
+        'اگر کنجکاوی علمی‌تر داری، پنج عامل بزرگ (NEO) یا هگزاکو را در کنار آن ببین.',
+      ],
+    };
+  } else if (test.scoringKind === 'riasec') {
+    const sorted = [...subscales].sort((a, b) => b.percent - a.percent);
+    const top3 = sorted.slice(0, 3);
+    const code = top3.map((s) => s.id).join('');
+    resultCode = code;
+    const careerSet = new Set<string>();
+    sorted.slice(0, 2).forEach((s) => {
+      (RIASEC_CAREER_SUGGESTIONS[s.id] || []).forEach((c) => careerSet.add(c));
+    });
+    const careers = Array.from(careerSet).slice(0, 5);
+    band = {
+      maxScore,
+      label: `کد هالند: ${code}`,
+      tone: 'calm',
+      summary: `سه علاقه‌ی اصلی شغلی تو در مدل هالند به‌ترتیب «${top3[0]?.label}» (${toFaDigits(top3[0]?.percent ?? 0)}٪)، «${top3[1]?.label}» (${toFaDigits(top3[1]?.percent ?? 0)}٪) و «${top3[2]?.label}» (${toFaDigits(top3[2]?.percent ?? 0)}٪) هستند.`,
+      strengths: careers.length > 0 ? [`مسیرهای هم‌راستا: ${careers.join('، ')}`] : top3.map((t) => `${t.label}: ${t.description}`),
+      watchPoints: ['علایق شغلی بخشی از انتخاب مسیر هستند؛ توانمندی‌ها، ارزش‌ها و شرایط زندگی را هم کنار آن بگذار.'],
+      steps: [
+        'یکی از مسیرهای پیشنهادی را با گفت‌وگو با یک فرد باتجربه در آن حوزه بررسی کن.',
+        'آزمون ارزش‌های شوارتز یا نقاط قوت VIA را نیز برای هم‌راستایی بیشتر انجام بده.',
+      ],
+    };
+  } else if (test.scoringKind === 'values') {
+    const sorted = [...subscales].sort((a, b) => b.percent - a.percent);
+    const top3 = sorted.slice(0, 3);
+    band = {
+      maxScore,
+      label: `برترین‌ها: ${top3.map((t) => t.label).join(' · ')}`,
+      tone: 'calm',
+      summary: `در پاسخ‌های تو، «${top3[0]?.label}» (${toFaDigits(top3[0]?.percent ?? 0)}٪)، «${top3[1]?.label}» (${toFaDigits(top3[1]?.percent ?? 0)}٪) و «${top3[2]?.label}» (${toFaDigits(top3[2]?.percent ?? 0)}٪) پررنگ‌ترین جایگاه را دارند.`,
+      strengths: top3.map((t) => `${t.label}: ${t.description}`),
+      watchPoints: ['این نتیجه تصویری از اولویت‌های امروز توست و در دوره‌های مختلف زندگی می‌تواند تغییر کند.'],
+      steps: [
+        `این هفته یک کار کوچک آگاهانه در راستای «${top3[0]?.label}» انجام بده.`,
+        'وقتی بین دو تصمیم مردد بودی، آن‌ها را با سه ارزش اولت مقایسه کن.',
       ],
     };
   }
@@ -1199,6 +1316,7 @@ export function scorePsychTest(
     testTitle: test.title,
     category: test.category,
     scoringKind: test.scoringKind,
+    resultCode,
     totalScore,
     maxScore,
     percent,

@@ -4,6 +4,7 @@ import {
   LifeBuoy,
   MessageCircleHeart,
   Moon,
+  PlayCircle,
   SlidersHorizontal,
   Stethoscope,
   Sun,
@@ -53,7 +54,7 @@ export function AppShell({
     {
       key: 'today',
       tab: 'today',
-      label: 'حالِ من',
+      label: 'حال من',
       icon: Home,
       isActive: (t) => t === 'today',
     },
@@ -63,13 +64,13 @@ export function AppShell({
       sub: 'breath',
       label: 'آرامش',
       icon: Wind,
-      isActive: (t) => t === 'calm',
+      isActive: (t, s) => t === 'calm' && s !== 'clips',
     },
     {
       key: 'companion',
       tab: 'companion',
       sub: 'chat',
-      label: 'همراه همدل',
+      label: 'هم دل',
       icon: MessageCircleHeart,
       isActive: (t) => t === 'companion',
     },
@@ -77,7 +78,7 @@ export function AppShell({
       key: 'growth',
       tab: 'growth',
       sub: 'mood',
-      label: 'خودشناسی',
+      label: 'آینه درون',
       icon: TrendingUp,
       isActive: (t, s) => t === 'growth' && s !== 'experts' && s !== 'guides',
     },
@@ -87,7 +88,7 @@ export function AppShell({
             key: 'experts',
             tab: 'growth' as NavTab,
             sub: 'experts',
-            label: 'مشاوره',
+            label: 'مشاوره حضوری',
             icon: Stethoscope,
             isActive: (t: NavTab, s?: string) =>
               t === 'growth' && (s === 'experts' || s === 'guides'),
@@ -106,9 +107,17 @@ export function AppShell({
           },
         ]
       : []),
+    {
+      key: 'clips',
+      tab: 'calm',
+      sub: 'clips',
+      label: 'تماشای آرام',
+      icon: PlayCircle,
+      isActive: (t, s) => t === 'calm' && s === 'clips',
+    },
   ];
 
-  const mobileNavItems: NavEntry[] = desktopNavItems.slice(0, 5);
+  const mobileNavItems: NavEntry[] = desktopNavItems;
 
   const navigateWithHaptic = (entry: NavEntry) => {
     if (!entry.isActive(activeTab, activeSubTab)) triggerHaptic('select');
@@ -124,7 +133,7 @@ export function AppShell({
   return (
     <div className="min-h-dvh flex flex-col bg-[#FAF6F0] dark:bg-[#101716] text-[#221F1A] dark:text-[#F4EFE6] pt-safe">
       {/* Single-row, 3-zone top bar (56px mobile, 64px desktop) */}
-      <header className="sticky top-0 z-40 h-14 md:h-16 border-b border-[#E4DACA]/90 dark:border-[#2A3B37]/90 bg-[#FAF6F0]/94 dark:bg-[#101716]/94 backdrop-blur-md">
+      <header className="sticky top-0 z-40 h-14 md:h-16 border-b border-[#E4DACA]/90 dark:border-[#2A3B37]/90 bg-[#FAF6F0]/94 dark:bg-[#101716]/94 backdrop-blur-md px-safe">
         <div className="mx-auto flex h-full max-w-[1200px] items-center justify-between gap-2 sm:gap-4 lg:gap-6 px-3 sm:px-6 lg:px-8">
           {/* Zone 1: Single-line poetic brand wordmark */}
           <button
@@ -139,7 +148,7 @@ export function AppShell({
           {/* Zone 2: Clean single-line desktop nav links covering core app pillars */}
           <nav
             aria-label="ناوبری اصلی"
-            className="hidden md:flex items-center gap-3.5 lg:gap-6 xl:gap-7 text-[13px] lg:text-[14px] font-medium text-[#5C5347] dark:text-[#9EB0AA]"
+            className="hidden md:flex items-center gap-2.5 lg:gap-4 xl:gap-5 text-[12px] lg:text-[13.5px] font-medium text-[#5C5347] dark:text-[#9EB0AA] overflow-x-auto no-scrollbar"
           >
             {desktopNavItems.map((item) => {
               const active = item.isActive(activeTab, activeSubTab);
@@ -216,7 +225,7 @@ export function AppShell({
       </header>
 
       {/* Main viewport canvas */}
-      <main className="flex-1 w-full mx-auto max-w-[1200px] px-3 sm:px-6 lg:px-8 pt-3 sm:pt-6 pb-[84px] md:pb-12">
+      <main className="flex-1 w-full mx-auto max-w-[1200px] px-safe px-3 sm:px-6 lg:px-8 pt-3 sm:pt-6 pb-[84px] md:pb-12">
         {children}
       </main>
 
@@ -228,12 +237,12 @@ export function AppShell({
         </div>
       </footer>
 
-      {/* Compact 5-tab mobile bottom dock (60px height, >= 44px touch targets) */}
+      {/* Mobile bottom dock — all 7 tabs smoothly accessible in exact order */}
       <nav
         aria-label="منوی موبایل"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#E4DACA]/90 dark:border-[#2A3B37]/90 bg-[#FFFDF9]/96 dark:bg-[#141D1B]/96 backdrop-blur-md pb-safe"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#E4DACA]/90 dark:border-[#2A3B37]/90 bg-[#FFFDF9]/96 dark:bg-[#141D1B]/96 backdrop-blur-md pb-safe px-safe"
       >
-        <div className="grid grid-cols-5 h-[60px] items-center px-1">
+        <div className="flex items-center h-[62px] px-1.5 gap-0.5 overflow-x-auto no-scrollbar snap-x">
           {mobileNavItems.map((item) => {
             const Icon = item.icon;
             const active = item.isActive(activeTab, activeSubTab);
@@ -243,7 +252,7 @@ export function AppShell({
                 type="button"
                 onClick={() => navigateWithHaptic(item)}
                 aria-current={active ? 'page' : undefined}
-                className={`relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl mx-0.5 cursor-pointer transition-colors duration-150 ${
+                className={`relative flex min-h-[48px] min-w-[68px] flex-1 shrink-0 snap-center flex-col items-center justify-center gap-1 px-1.5 rounded-xl cursor-pointer transition-colors duration-150 ${
                   active
                     ? 'text-[#14635C] dark:text-[#78C6B7]'
                     : 'text-[#7A6F61] dark:text-[#8B9992]'
@@ -251,11 +260,11 @@ export function AppShell({
               >
                 <span
                   aria-hidden="true"
-                  className={`absolute top-0 inset-x-4 h-[2px] rounded-full transition-opacity ${
+                  className={`absolute top-0 inset-x-3.5 h-[2px] rounded-full transition-opacity ${
                     active ? 'bg-[#14635C] dark:bg-[#78C6B7] opacity-100' : 'opacity-0'
                   }`}
                 />
-                <Icon className="h-[20px] w-[20px]" strokeWidth={active ? 2.25 : 1.75} />
+                <Icon className="h-[19px] w-[19px]" strokeWidth={active ? 2.25 : 1.75} />
                 <span className="text-[10px] font-semibold whitespace-nowrap leading-none">
                   {item.label}
                 </span>

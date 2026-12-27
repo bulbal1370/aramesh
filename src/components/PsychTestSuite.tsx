@@ -46,6 +46,12 @@ import {
   type PsychTestDefinition,
   type PsychTestResultRecord,
 } from '../data/psychTests';
+import {TEST_EVIDENCE_META} from '../data/psychTestsExtra';
+import {
+  ClinicalSpecialistCards,
+  RavenVisualChallenge,
+  StarterBundleCard,
+} from './PsychExtraPanels';
 import {loadPsychResults, savePsychResults} from '../lib/psychTestStore';
 import {formatPersianDate, toPersianDigits} from '../lib/storage';
 import {triggerHaptic} from '../lib/eitaaSdk';
@@ -199,6 +205,8 @@ export function PsychTestSuite({
     return map;
   }, [results]);
 
+  const completedTestIds = useMemo(() => new Set(latestByTest.keys()), [latestByTest]);
+
   const filteredCatalog = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return PSYCH_TESTS.filter((t) => {
@@ -351,7 +359,7 @@ export function PsychTestSuite({
     const lines = [
       `گزارش ارزیابی: ${rec.testTitle} (${rec.testCode})`,
       `تاریخ: ${formatPersianDate(rec.createdAt)}`,
-      `نتیجه: ${rec.totalScore} از ${rec.maxScore} (${rec.bandLabel})`,
+      `نتیجه: ${rec.resultCode ? `${rec.resultCode} · ` : ''}${rec.scoringKind === 'sum' ? `${rec.totalScore} از ${rec.maxScore} · ` : ''}${rec.bandLabel}`,
       `خلاصه: ${rec.summary}`,
       `قدم‌های پیشنهادی: ${rec.steps.join(' | ')}`,
       '(یادآوری: این ارزیابی برای خودشناسی است و جایگزین تشخیص پزشکی نیست.)',
@@ -377,6 +385,7 @@ export function PsychTestSuite({
   // ---------- ACTIVE REPORT VIEW ----------
   if (activeReport) {
     const testMeta = PSYCH_TESTS.find((t) => t.id === activeReport.testId);
+    const evidenceMeta = TEST_EVIDENCE_META[activeReport.testId];
     const tone = getToneClasses(activeReport.bandTone);
     const prevAttempt = findPreviousAttempt(activeReport);
     const delta = prevAttempt ? activeReport.totalScore - prevAttempt.totalScore : null;
@@ -384,6 +393,10 @@ export function PsychTestSuite({
       delta !== null &&
       delta !== 0 &&
       (testMeta?.higherIsBetter ? delta > 0 : delta < 0);
+    const showRadar =
+      activeReport.scoringKind === 'big5' ||
+      activeReport.scoringKind === 'riasec' ||
+      activeReport.scoringKind === 'values';
 
     return (
       <div className="space-y-5 animate-enter">
@@ -427,6 +440,7 @@ export function PsychTestSuite({
             <div className="space-y-2 max-w-2xl">
               <p className="text-xs text-[#7A6F61] dark:text-[#8E9F99]">
                 {activeReport.testCode} · {formatPersianDate(activeReport.createdAt)}
+                {evidenceMeta ? ` · ${evidenceMeta.label}` : ''}
                 {testMeta ? ` · ${testMeta.reference}` : ''}
               </p>
               <h2 className="font-companion-literary text-2xl font-semibold text-[#221F1A] dark:text-[#F4EFE6]">
@@ -438,9 +452,33 @@ export function PsychTestSuite({
               <p className="font-companion-soft text-[16px] text-[#4C443A] dark:text-[#C5D1CC] leading-[1.9]">
                 {activeReport.summary}
               </p>
+              {evidenceMeta?.note && (
+                <p className="text-[11px] text-[#8C5F20] dark:text-[#DDB976] leading-relaxed pt-1">
+                  یادداشت علمی: {evidenceMeta.note}
+                </p>
+              )}
             </div>
 
-            {activeReport.scoringKind === 'sum' && (
+            {activeReport.resultCode ? (
+              <div className="shrink-0 rounded-2xl bg-[#FAF6F0] dark:bg-[#1B2623] border border-[#E4DACA] dark:border-[#2A3B37] px-6 py-4 text-center min-w-[168px]">
+                <p className="text-xs text-[#7A6F61] dark:text-[#8E9F99]">
+                  {activeReport.scoringKind === 'riasec'
+                    ? 'کد سه‌حرفی هالند'
+                    : activeReport.scoringKind === 'mbti'
+                      ? 'کد ترجیح شخصیتی'
+                      : 'الگوی غالب'}
+                </p>
+                <p
+                  dir={activeReport.scoringKind === 'enneagram' ? 'rtl' : 'ltr'}
+                  className="text-3xl font-bold tracking-wider text-[#14534A] dark:text-[#75C2B2] mt-1"
+                >
+                  {activeReport.resultCode}
+                </p>
+                <p className="text-[11px] text-[#7A6F61] dark:text-[#8E9F99] mt-2">
+                  توصیف گرایش، نه برچسب قطعی
+                </p>
+              </div>
+            ) : activeReport.scoringKind === 'sum' ? (
               <div className="shrink-0 rounded-2xl bg-[#FAF6F0] dark:bg-[#1B2623] border border-[#E4DACA] dark:border-[#2A3B37] px-6 py-4 text-center min-w-[168px]">
                 <p className="text-xs text-[#7A6F61] dark:text-[#8E9F99]">امتیاز نهایی</p>
                 <p className="text-3xl font-bold text-[#221F1A] dark:text-[#F4EFE6] tabular-nums mt-1">
@@ -471,7 +509,7 @@ export function PsychTestSuite({
                   </p>
                 )}
               </div>
-            )}
+            ) : null}
           </div>
 
           {activeReport.safetyTriggered && (
@@ -496,19 +534,29 @@ export function PsychTestSuite({
           <div>
             <h3 className="text-base font-bold text-[#221F1A] dark:text-[#F4EFE6]">
               {activeReport.scoringKind === 'big5'
-                ? 'نمودار رادار ۵ عاملی شخصیت'
-                : activeReport.scoringKind === 'attachment'
-                  ? 'نقشه دو‌بعدی سبک دلبستگی'
-                  : 'تحلیل زیربخش‌های تست'}
+                ? 'نمودار رادار نیمرخ شخصیت'
+                : activeReport.scoringKind === 'riasec'
+                  ? 'نمودار رادار علایق شغلی (RIASEC)'
+                  : activeReport.scoringKind === 'values'
+                    ? 'نمودار رادار ارزش‌ها و نقاط قوت'
+                    : activeReport.scoringKind === 'attachment'
+                      ? 'نقشه دو‌بعدی سبک دلبستگی'
+                      : activeReport.scoringKind === 'mbti'
+                        ? 'شدت چهار بعد ترجیح شخصیتی (MBTI)'
+                        : activeReport.scoringKind === 'enneagram'
+                          ? 'مقایسه‌ی ۹ تیپ انیاگرام'
+                          : 'تحلیل زیربخش‌های تست'}
             </h3>
             <p className="text-xs text-[#7A6F61] dark:text-[#8E9F99] mt-0.5">
               {activeReport.scoringKind === 'attachment'
                 ? 'محور افقی اضطراب دلبستگی و محور عمودی اجتناب دلبستگی است (نقطه تو در ربع پایین-چپ = سبک ایمن).'
-                : 'نمایش دقیق سهم هر مؤلفه روی مقیاس ۰ تا ۱۰۰ درصد'}
+                : activeReport.scoringKind === 'mbti'
+                  ? 'درصد بالاتر گرایش به حرف اول هر جفت (E، S، T، J) و درصد پایین‌تر گرایش به حرف دوم (I، N، F، P) است.'
+                  : 'نمایش دقیق سهم هر مؤلفه روی مقیاس ۰ تا ۱۰۰ درصد'}
             </p>
           </div>
 
-          {activeReport.scoringKind === 'big5' ? (
+          {showRadar ? (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
               <div className="lg:col-span-6 h-72" dir="ltr">
                 <ResponsiveContainer width="100%" height="100%">
@@ -900,6 +948,11 @@ export function PsychTestSuite({
               <ShieldCheck className="h-4 w-4 text-[#14534A] dark:text-[#75C2B2] shrink-0" />
               <span>{activeTest.timeframeHint} پاسخ‌ها فقط روی دستگاه خودت ذخیره می‌شوند.</span>
             </p>
+            {TEST_EVIDENCE_META[activeTest.id]?.note && (
+              <p className="text-[11px] text-[#8C5F20] dark:text-[#DDB976] leading-relaxed">
+                {TEST_EVIDENCE_META[activeTest.id].note}
+              </p>
+            )}
           </div>
 
           {runnerMode === 'step' && currentQ ? (
@@ -1095,7 +1148,8 @@ export function PsychTestSuite({
 
       {/* TAB 1: CATALOG */}
       {suiteTab === 'catalog' && (
-        <div className="space-y-5">
+        <div className="space-y-6">
+          <StarterBundleCard completedIds={completedTestIds} onStartTest={startTest} />
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="flex flex-wrap gap-1.5">
               <button
@@ -1145,6 +1199,7 @@ export function PsychTestSuite({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {filteredCatalog.map((test) => {
                 const cat = PSYCH_TEST_CATEGORIES.find((c) => c.id === test.category);
+                const evidence = TEST_EVIDENCE_META[test.id];
                 const last = latestByTest.get(test.id);
                 const tone = last ? getToneClasses(last.bandTone) : null;
                 return (
@@ -1167,7 +1222,7 @@ export function PsychTestSuite({
                         {test.subtitle}
                       </p>
                       <p className="text-[11px] text-[#857867] dark:text-[#7E928C]">
-                        مرجع: {test.reference}
+                        {evidence ? `${evidence.label} · ` : ''}مرجع: {test.reference}
                       </p>
                     </div>
 
@@ -1188,10 +1243,18 @@ export function PsychTestSuite({
                       ) : (
                         <span className="text-[11px] text-[#7A6F61] dark:text-[#8E9F99]">
                           {test.scoringKind === 'big5'
-                            ? 'خروجی: نمودار رادار ۵ عاملی'
+                            ? 'خروجی: نمودار رادار نیمرخ'
                             : test.scoringKind === 'attachment'
                               ? 'خروجی: نقشه دو‌بعدی دلبستگی'
-                              : `خروجی: تحلیل ${toPersianDigits(test.subscales.length)} زیربخش`}
+                              : test.scoringKind === 'mbti'
+                                ? 'خروجی: کد ۴ حرفی + تحلیل ابعاد'
+                                : test.scoringKind === 'enneagram'
+                                  ? 'خروجی: تیپ غالب + گرایش نزدیک'
+                                  : test.scoringKind === 'riasec'
+                                    ? 'خروجی: کد هالند + رادار و شغل‌ها'
+                                    : test.scoringKind === 'values'
+                                      ? 'خروجی: رادار ارزش‌ها و برترین‌ها'
+                                      : `خروجی: تحلیل ${toPersianDigits(test.subscales.length)} زیربخش`}
                         </span>
                       )}
 
@@ -1212,6 +1275,9 @@ export function PsychTestSuite({
               })}
             </div>
           )}
+
+          <RavenVisualChallenge />
+          <ClinicalSpecialistCards onOpenExperts={onOpenExperts} />
         </div>
       )}
 
@@ -1573,6 +1639,7 @@ export function PsychTestSuite({
                     <div className="space-y-1 min-w-0">
                       <p className="text-[11px] text-[#7A6F61] dark:text-[#8E9F99]">
                         {rec.testCode} · {formatPersianDate(rec.createdAt)}
+                        {rec.resultCode ? ` · ${rec.resultCode}` : ''}
                         {rec.scoringKind === 'sum' && (
                           <span className="tabular-nums">
                             {' '}· امتیاز {toPersianDigits(rec.totalScore)} از {toPersianDigits(rec.maxScore)}

@@ -30,12 +30,36 @@ export interface BrainDumpEntry {
   createdAt: string;
 }
 
+export type MoodValence = 'good' | 'neutral' | 'bad';
+
+export type MoodEnergy = 'low' | 'medium' | 'high';
+
+export interface MoodLogDetails {
+  valence?: MoodValence;
+  secondaryMoods?: MoodId[];
+  intensity?: 1 | 2 | 3 | 4 | 5;
+  energy?: MoodEnergy;
+  bodySignals?: string[];
+  location?: string;
+  triggers?: TriggerTag[];
+  createdAt?: string;
+  loggedAt?: string;
+}
+
 export interface MoodEntry {
   id: string;
   mood: MoodId;
+  valence?: MoodValence;
+  secondaryMoods?: MoodId[];
+  intensity?: 1 | 2 | 3 | 4 | 5;
+  energy?: MoodEnergy;
+  bodySignals?: string[];
+  location?: string;
   trigger?: TriggerTag;
+  triggers?: TriggerTag[];
   note?: string;
   createdAt: string;
+  loggedAt?: string;
 }
 
 export interface SleepEntry {
@@ -455,6 +479,34 @@ export interface UserProfile {
   lastSyncedAt?: string;
 }
 
+export type GentleChimeId = 'none' | 'soft-bell' | 'tibetan' | 'rain-drop';
+export type GentleNotificationTone = 'warm' | 'short' | 'poetic';
+export type ReminderChannel = 'in-app' | 'browser' | 'both';
+
+export interface CustomReminder {
+  id: string;
+  label: string;
+  time: string;
+  note?: string;
+  enabled: boolean;
+}
+
+export interface ReminderPreferences {
+  quietHoursEnabled: boolean;
+  quietHoursStart: string;
+  quietHoursEnd: string;
+  activeDays: number[];
+  deliveryChannel: ReminderChannel;
+  gentleTone: GentleNotificationTone;
+  chimeSound: GentleChimeId;
+  snoozeMinutes: 10 | 15 | 30 | 60;
+  sleepPrepEnabled: boolean;
+  sleepPrepTime: string;
+  waterPauseEnabled: boolean;
+  waterPauseIntervalHours: 1 | 2 | 3 | 4;
+  customReminders: CustomReminder[];
+}
+
 export interface AppSettings {
   theme: 'light' | 'dark';
   largeText: boolean;
@@ -485,6 +537,7 @@ export interface AppSettings {
   medicationTakenDate: string;
   companionPrefs?: CompanionPreferences;
   profile?: UserProfile;
+  reminderPrefs?: ReminderPreferences;
   modules: ModuleVisibility;
 }
 

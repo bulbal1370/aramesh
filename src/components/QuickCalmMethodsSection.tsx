@@ -64,8 +64,8 @@ const INTERNAL_LINK_OPTIONS: InternalLinkTarget[] = [
   {key: 'journal', label: 'یادداشت روزانه', tab: 'growth', sub: 'journal'},
   {key: 'sleep', label: 'ثبت و نمودار خواب', tab: 'growth', sub: 'sleep'},
   {key: 'mood', label: 'نمودار حال و احساس', tab: 'growth', sub: 'mood'},
-  {key: 'chat', label: 'گفتگو با همراه همدل', tab: 'companion', sub: 'chat'},
-  {key: 'taarof', label: 'تمرین نه گفتن و مرزبندی', tab: 'companion', sub: 'taarof'},
+  {key: 'chat', label: 'همدل هوشمند', tab: 'companion', sub: 'chat'},
+  {key: 'taarof', label: 'تمرین مهارت ارتباطی و مرزبندی', tab: 'companion', sub: 'taarof'},
   {key: 'today', label: 'ابزارهای آرام‌سازی ذهن', tab: 'today'},
 ];
 

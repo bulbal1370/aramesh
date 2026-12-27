@@ -25,6 +25,7 @@ import {
   RELATIONSHIP_GUIDES,
   SEVEN_DAY_PLANS,
 } from '../data/content';
+import {VoiceInputButton} from './VoiceInputButton';
 import {triggerHaptic} from '../lib/eitaaSdk';
 import {
   getMoodCategoryById,
@@ -55,7 +56,9 @@ import type {
   WellnessPlanKind,
   WorryItem,
 } from '../types';
+import {FamilyMemoriesSection} from './FamilyMemoriesSection';
 import {GratitudeReminderCard} from './GratitudeReminderCard';
+import {KonkoorExamSection} from './KonkoorExamSection';
 import {MindWorryStudio} from './MindWorryStudio';
 import {MonthlyMoodSleepChart} from './MonthlyMoodSleepChart';
 import {MonthlyWellnessReport} from './MonthlyWellnessReport';
@@ -70,7 +73,7 @@ import {SleepQualityChart} from './SleepQualityChart';
 interface GrowthViewProps {
   state: AppState;
   initialSubTab?: string;
-  onUpdateMood: (id: string, patch: Partial<Pick<MoodEntry, 'mood' | 'trigger' | 'note'>>) => void;
+  onUpdateMood: (id: string, patch: Partial<Omit<MoodEntry, 'id'>>) => void;
   onDeleteMood: (id: string) => void;
   onAddSleep: (entry: SleepEntry) => void;
   onDeleteSleep: (id: string) => void;
@@ -100,11 +103,12 @@ interface GrowthViewProps {
   onAddBooking: (booking: BookingRequest) => void;
   onCancelBooking: (id: string) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onUpdateFamilyMood: (memberId: string, mood: MoodId) => void;
   onPreviewGratitudeReminder: () => void;
   onJump: (tab: NavTab, subTab?: string, preset?: string) => void;
 }
 
-type PillarId = 'mood' | 'journal' | 'worry' | 'tests' | 'learn' | 'experts';
+type PillarId = 'mood' | 'journal' | 'worry' | 'tests' | 'learn' | 'family' | 'experts';
 
 const GOOD_FEELING_TAGS = [
   'آرامش',
@@ -133,8 +137,12 @@ const PILLAR_INTRO: Record<PillarId, {title: string; subtitle: string}> = {
     subtitle: 'مجموعه‌ی ۱۱ آزمون دسته‌بندی‌شده همراه با نمره‌گذاری دقیق، نمودار روند و تحلیل کاربردی.',
   },
   learn: {
-    title: 'برنامه‌ها، مهارت‌ها و باغچه',
-    subtitle: 'برنامه‌های ۷ روزه، دوره‌های کوتاه، مهارت‌های کاربردی و باغچه آرامش در یک مسیر منظم.',
+    title: 'برنامه‌ها، مهارت‌ها و کنکور',
+    subtitle: 'برنامه‌های ۷ روزه، دوره‌های کوتاه، مسیر آرام امتحان، مهارت‌های کاربردی و باغچه آرامش.',
+  },
+  family: {
+    title: 'خانواده و خاطرات صوتی',
+    subtitle: 'ثبت آرام حال نزدیکان و آلبوم خصوصی ضبط صدای خودت و عزیزانت بدون نیاز به اینترنت.',
   },
   experts: {
     title: 'مشاوران و راهنمای روابط',
@@ -175,6 +183,7 @@ export function GrowthView({
   onAddBooking,
   onCancelBooking,
   onUpdateSettings,
+  onUpdateFamilyMood,
   onPreviewGratitudeReminder,
   onJump,
 }: GrowthViewProps) {
@@ -184,7 +193,7 @@ export function GrowthView({
   const [chartRange, setChartRange] = useState<'month' | 'week'>('month');
   const [journalPane, setJournalPane] = useState<'diary' | 'gratitude' | 'letters'>('diary');
   const [worryPane, setWorryPane] = useState<'box' | 'cbt' | 'stress'>('box');
-  const [learnPane, setLearnPane] = useState<'plans' | 'skills' | 'garden'>('plans');
+  const [learnPane, setLearnPane] = useState<'plans' | 'skills' | 'garden' | 'konkoor'>('plans');
   const [expertsPane, setExpertsPane] = useState<'specialists' | 'guides'>('specialists');
 
   // Sleep form
@@ -254,6 +263,11 @@ export function GrowthView({
     } else if (initialSubTab === 'garden') {
       setPillar('learn');
       setLearnPane('garden');
+    } else if (initialSubTab === 'konkoor') {
+      setPillar('learn');
+      setLearnPane(state.settings.modules.konkoor ? 'konkoor' : 'plans');
+    } else if (initialSubTab === 'family' || initialSubTab === 'special' || initialSubTab === 'memories') {
+      setPillar('family');
     } else if (initialSubTab === 'guides') {
       setPillar('experts');
       setExpertsPane('guides');
@@ -357,8 +371,9 @@ export function GrowthView({
     {id: 'mood', label: 'حال و خواب', shortDesc: 'نمودار و گزارش PDF', icon: BarChart3},
     {id: 'journal', label: 'نوشتن', shortDesc: 'دفترچه، شکرگزاری، نامه', icon: BookOpen},
     {id: 'worry', label: 'ذهن و نگرانی', shortDesc: 'صندوقچه و فکرسنج', icon: Compass},
-    {id: 'tests', label: 'آزمون‌ها', shortDesc: '۱۱ تست تخصصی', icon: FlaskConical},
-    {id: 'learn', label: 'برنامه و مهارت', shortDesc: '۷ روزه، مهارت، باغچه', icon: GraduationCap},
+    {id: 'tests', label: 'آزمون‌ها', shortDesc: '۱۹ تست تخصصی + ریون', icon: FlaskConical},
+    {id: 'learn', label: 'برنامه و مهارت', shortDesc: '۷ روزه، مهارت، کنکور', icon: GraduationCap},
+    {id: 'family', label: 'خانواده و خاطره', shortDesc: 'حال نزدیکان و صوت', icon: Users},
     ...(state.settings.modules.experts
       ? [{id: 'experts' as PillarId, label: 'مشاوره', shortDesc: 'متخصص و روابط', icon: Stethoscope}]
       : [{id: 'experts' as PillarId, label: 'روابط', shortDesc: 'راهنما و پرسش‌ها', icon: Users}]),
@@ -862,11 +877,21 @@ export function GrowthView({
                     );
                   })}
                 </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#5C5347] dark:text-[#A4B3AE]">
+                    متن یادداشت
+                  </span>
+                  <VoiceInputButton
+                    onTranscript={(chunk) =>
+                      setDiaryBody((prev) => (prev ? `${prev} ${chunk}` : chunk))
+                    }
+                  />
+                </div>
                 <textarea
                   rows={5}
                   value={diaryBody}
                   onChange={(e) => setDiaryBody(e.target.value)}
-                  placeholder="با خیال راحت و به زبان خودت بنویس…"
+                  placeholder="با خیال راحت و به زبان خودت بنویس یا با صدا بگو…"
                   className="w-full rounded-2xl border border-[#E4DACA] dark:border-[#2A3B37] bg-[#FAF6F0] dark:bg-[#0E1514] p-4 font-companion-soft text-[16px]"
                 />
                 <button
@@ -1004,13 +1029,25 @@ export function GrowthView({
                     ))}
                   </div>
 
-                  <textarea
-                    rows={3}
-                    value={gNote}
-                    onChange={(e) => setGNote(e.target.value)}
-                    placeholder="اگر دوست داشتی چند کلمه بیشتر بنویس (اختیاری)"
-                    className="w-full rounded-xl border border-[#E4DACA] dark:border-[#2A3B37] bg-[#FAF6F0] dark:bg-[#0E1514] p-3 text-sm"
-                  />
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#5C5347] dark:text-[#A4B3AE]">
+                        یادداشت قدردانی (اختیاری)
+                      </span>
+                      <VoiceInputButton
+                        onTranscript={(chunk) =>
+                          setGNote((prev) => (prev ? `${prev} ${chunk}` : chunk))
+                        }
+                      />
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={gNote}
+                      onChange={(e) => setGNote(e.target.value)}
+                      placeholder="اگر دوست داشتی چند کلمه بیشتر بنویس یا با صدا بگو (اختیاری)"
+                      className="w-full rounded-xl border border-[#E4DACA] dark:border-[#2A3B37] bg-[#FAF6F0] dark:bg-[#0E1514] p-3 text-sm"
+                    />
+                  </div>
 
                   <button
                     type="button"
@@ -1146,10 +1183,13 @@ export function GrowthView({
           <div className="flex flex-wrap gap-1.5 p-1 rounded-xl bg-[#F0E9DE] dark:bg-[#1B2623] w-fit">
             {(
               [
-                {id: 'plans', label: 'برنامه‌ها و دوره‌ها'},
-                {id: 'skills', label: 'مهارت‌ها و سوگ'},
-                {id: 'garden', label: 'باغچه‌ی آرامش'},
-              ] as const
+                {id: 'plans' as const, label: 'برنامه‌ها و دوره‌ها'},
+                {id: 'skills' as const, label: 'مهارت‌ها و سوگ'},
+                ...(state.settings.modules.konkoor
+                  ? [{id: 'konkoor' as const, label: 'کنکور و امتحان'}]
+                  : []),
+                {id: 'garden' as const, label: 'باغچه‌ی آرامش'},
+              ]
             ).map((sub) => (
               <button
                 key={sub.id}
@@ -1290,6 +1330,10 @@ export function GrowthView({
             />
           )}
 
+          {learnPane === 'konkoor' && state.settings.modules.konkoor && (
+            <KonkoorExamSection />
+          )}
+
           {learnPane === 'garden' && (
             <PeaceGardenAndLetters
               mode="garden"
@@ -1302,6 +1346,15 @@ export function GrowthView({
             />
           )}
         </div>
+      )}
+
+      {/* PILLAR: FAMILY CIRCLE & VOICE MEMORIES */}
+      {pillar === 'family' && (
+        <FamilyMemoriesSection
+          state={state}
+          onUpdateFamilyMood={onUpdateFamilyMood}
+          onJump={onJump}
+        />
       )}
 
       {/* PILLAR 5: SPECIALISTS & HEALTHY RELATIONSHIPS ONLY */}
@@ -1400,15 +1453,19 @@ export function GrowthView({
                   : 'growth:worry'
                 : pillar === 'tests'
                   ? 'growth:tests'
-                  : pillar === 'learn'
-                    ? learnPane === 'skills'
-                      ? 'growth:skills'
-                      : learnPane === 'garden'
-                        ? 'growth:garden'
-                        : 'growth:plans'
-                    : expertsPane === 'guides'
-                      ? 'growth:guides'
-                      : 'growth:experts'
+                  : pillar === 'family'
+                    ? 'culture:family'
+                    : pillar === 'learn'
+                      ? learnPane === 'skills'
+                        ? 'growth:skills'
+                        : learnPane === 'garden'
+                          ? 'growth:garden'
+                          : learnPane === 'konkoor'
+                            ? 'culture:konkoor'
+                            : 'growth:plans'
+                      : expertsPane === 'guides'
+                        ? 'growth:guides'
+                        : 'growth:experts'
         }
         onJump={onJump}
         showCulture={state.settings.modules.culture}

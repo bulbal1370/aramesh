@@ -1,6 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
 import {
-  Bell,
   Check,
   Cloud,
   Copy,
@@ -33,8 +32,9 @@ import {
   loadStateFromServerVault,
   saveStateToServerVault,
 } from '../lib/vaultSync';
+import type {CalmingNotificationKind} from '../lib/calmChime';
+import {AdvancedRemindersPanel} from './AdvancedRemindersPanel';
 import {useAuth} from './AuthContext';
-import {GratitudeReminderCard} from './GratitudeReminderCard';
 import {PWAInstallButton} from './OfflineBannerAndInstall';
 import type {
   AppSettings,
@@ -54,6 +54,7 @@ interface UserProfileSettingsPanelProps {
   onClearSection: (section: 'chat' | 'moods' | 'diary' | 'all') => void;
   onLockNow: () => void;
   onPreviewGratitudeReminder: () => void;
+  onPreviewCalmNotification?: (kind: CalmingNotificationKind, customLabel?: string) => void;
   onShowToast: (msg: string) => void;
   onSyncStatusChange: (status: 'idle' | 'saving' | 'saved' | 'error') => void;
   onOpenAdminDashboard?: () => void;
@@ -119,6 +120,7 @@ export function UserProfileSettingsPanel({
   onClearSection,
   onLockNow,
   onPreviewGratitudeReminder,
+  onPreviewCalmNotification = () => {},
   onShowToast,
   onSyncStatusChange,
   onOpenAdminDashboard,
@@ -340,11 +342,11 @@ export function UserProfileSettingsPanel({
     (profile.displayName.trim() || companionPrefs.userNickname.trim() || 'آ')[0];
 
   const moduleList: Array<{key: keyof ModuleVisibility; title: string; desc: string}> = [
-    {key: 'culture', title: 'بخش نوای دل', desc: 'استخاره، فال حافظ، جملات مثبت و خاطرات صوتی'},
+    {key: 'culture', title: 'بخش نوای دل', desc: 'استخاره با قرآن، فال حافظ و جملات آرام‌بخش'},
     {key: 'stories', title: 'داستان‌های شب', desc: 'نمایش در بخش آرامش'},
-    {key: 'experts', title: 'بخش مشاوره و روابط', desc: 'نمایش در بخش خودشناسی'},
-    {key: 'family', title: 'حال اعضای خانواده', desc: 'پیگیری آرام حال نزدیکان'},
-    {key: 'konkoor', title: 'برنامه ویژه کنکور و والدین', desc: 'نمایش مسیر امتحان و نکات والدین'},
+    {key: 'experts', title: 'بخش مشاوره و روابط', desc: 'نمایش در آینه‌ی درون'},
+    {key: 'family', title: 'حال اعضای خانواده', desc: 'نمایش در بخش آینه‌ی درون ← خانواده و خاطره'},
+    {key: 'konkoor', title: 'برنامه ویژه کنکور و والدین', desc: 'نمایش در آینه‌ی درون ← برنامه و مهارت'},
     {key: 'medicationReminder', title: 'یادآور دارو / عادت', desc: 'ردیف روزانه در بخش حالِ من'},
   ];
 
@@ -883,71 +885,15 @@ export function UserProfileSettingsPanel({
         </div>
       </div>
 
-      {/* 4. All Reminders */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-        <GratitudeReminderCard
-          settings={state.settings}
-          gratitudeEntries={state.gratitude}
-          onUpdateSettings={onUpdateSettings}
-          onTestInAppBanner={onPreviewGratitudeReminder}
-        />
-
-        <section className="sanctuary-surface rounded-3xl p-4 sm:p-6 border border-[#E4DACA] dark:border-[#2A3B37] space-y-4">
-          <div className="flex items-center gap-2">
-            <Bell className="h-4 w-4 text-[#9A6B26] dark:text-[#DDB976]" />
-            <h2 className="text-base font-bold">سایر یادآورهای روزانه</h2>
-          </div>
-
-          <div className="space-y-2 pb-3 border-b border-[#EFE8DC] dark:border-[#23322E]">
-            <SwitchRow
-              title="یادآور ثبت حال صبحگاهی"
-              checked={state.settings.morningReminderEnabled}
-              onChange={() =>
-                onUpdateSettings({
-                  morningReminderEnabled: !state.settings.morningReminderEnabled,
-                })
-              }
-            />
-            <input
-              type="time"
-              value={state.settings.morningReminderTime}
-              onChange={(e) => onUpdateSettings({morningReminderTime: e.target.value})}
-              className="min-h-[40px] rounded-xl border border-[#DFD5C5] dark:border-[#2A3B37] bg-[#FAF6F0] dark:bg-[#101716] px-3 text-sm tabular-nums"
-            />
-          </div>
-
-          <div className="space-y-2 pb-3 border-b border-[#EFE8DC] dark:border-[#23322E]">
-            <p className="text-xs font-semibold text-[#5C5347] dark:text-[#A4B3AE]">
-              برچسب و ساعت دارو / عادت روزانه
-            </p>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={state.settings.medicationLabel}
-                onChange={(e) => onUpdateSettings({medicationLabel: e.target.value})}
-                className="flex-1 min-h-[40px] rounded-xl border border-[#DFD5C5] dark:border-[#2A3B37] bg-[#FAF6F0] dark:bg-[#101716] px-3 text-sm"
-              />
-              <input
-                type="time"
-                value={state.settings.medicationTime}
-                onChange={(e) => onUpdateSettings({medicationTime: e.target.value})}
-                className="min-h-[40px] rounded-xl border border-[#DFD5C5] dark:border-[#2A3B37] bg-[#FAF6F0] dark:bg-[#101716] px-3 text-sm tabular-nums"
-              />
-            </div>
-          </div>
-
-          <SwitchRow
-            title="یادآور تنفس کوتاه در طول روز"
-            description={`هر ${toPersianDigits(state.settings.breathIntervalHours)} ساعت`}
-            checked={state.settings.breathReminderEnabled}
-            onChange={() =>
-              onUpdateSettings({
-                breathReminderEnabled: !state.settings.breathReminderEnabled,
-              })
-            }
-          />
-        </section>
-      </div>
+      {/* 4. Advanced Daily Reminders & Calming Notifications */}
+      <AdvancedRemindersPanel
+        settings={state.settings}
+        gratitudeEntries={state.gratitude}
+        onUpdateSettings={onUpdateSettings}
+        onPreviewGratitudeReminder={onPreviewGratitudeReminder}
+        onPreviewCalmNotification={onPreviewCalmNotification}
+        onShowToast={onShowToast}
+      />
 
       {/* 5. Active Modules + Backup/Restore */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">

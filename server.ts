@@ -31,18 +31,54 @@ function verifyEitaaInitData(rawInitData: string): {
   expired: boolean;
   authDate: number | null;
   userId: number | null;
+  user: {
+    id: number;
+    firstName: string;
+    lastName: string;
+    languageCode: string;
+    allowsWriteToPm: boolean;
+  } | null;
+  chatType: string;
+  startParam: string;
   reason?: string;
 } {
   if (!EITAA_BOT_TOKEN) {
-    return {valid: false, expired: false, authDate: null, userId: null, reason: 'token_not_configured'};
+    return {
+      valid: false,
+      expired: false,
+      authDate: null,
+      userId: null,
+      user: null,
+      chatType: '',
+      startParam: '',
+      reason: 'token_not_configured',
+    };
   }
   if (!rawInitData || typeof rawInitData !== 'string') {
-    return {valid: false, expired: false, authDate: null, userId: null, reason: 'missing_init_data'};
+    return {
+      valid: false,
+      expired: false,
+      authDate: null,
+      userId: null,
+      user: null,
+      chatType: '',
+      startParam: '',
+      reason: 'missing_init_data',
+    };
   }
   const params = new URLSearchParams(rawInitData);
   const providedHash = (params.get('hash') || '').trim().toLowerCase();
   if (!/^[a-f0-9]{64}$/.test(providedHash)) {
-    return {valid: false, expired: false, authDate: null, userId: null, reason: 'invalid_hash_format'};
+    return {
+      valid: false,
+      expired: false,
+      authDate: null,
+      userId: null,
+      user: null,
+      chatType: '',
+      startParam: '',
+      reason: 'invalid_hash_format',
+    };
   }
 
   const pairs: string[] = [];
@@ -59,7 +95,16 @@ function verifyEitaaInitData(rawInitData: string): {
   const b = Buffer.from(computedHex, 'hex');
   const match = a.length === b.length && crypto.timingSafeEqual(a, b);
   if (!match) {
-    return {valid: false, expired: false, authDate: null, userId: null, reason: 'hash_mismatch'};
+    return {
+      valid: false,
+      expired: false,
+      authDate: null,
+      userId: null,
+      user: null,
+      chatType: '',
+      startParam: '',
+      reason: 'hash_mismatch',
+    };
   }
 
   const authDateRaw = Number(params.get('auth_date') || 0);
@@ -67,16 +112,37 @@ function verifyEitaaInitData(rawInitData: string): {
   const expired = !authDateRaw || nowSec - authDateRaw > MAX_INIT_DATA_AGE_SECONDS;
 
   let userId: number | null = null;
+  let user: {
+    id: number;
+    firstName: string;
+    lastName: string;
+    languageCode: string;
+    allowsWriteToPm: boolean;
+  } | null = null;
   try {
     const userJson = params.get('user');
     if (userJson) {
-      const parsed = JSON.parse(userJson) as {id?: unknown};
+      const parsed = JSON.parse(userJson) as {
+        id?: unknown;
+        first_name?: unknown;
+        last_name?: unknown;
+        language_code?: unknown;
+        allows_write_to_pm?: unknown;
+      };
       if (typeof parsed.id === 'number' && Number.isFinite(parsed.id)) {
         userId = Math.trunc(parsed.id);
+        user = {
+          id: userId,
+          firstName: sanitizeText(parsed.first_name, 80),
+          lastName: sanitizeText(parsed.last_name, 80),
+          languageCode: sanitizeText(parsed.language_code, 16) || 'fa',
+          allowsWriteToPm: Boolean(parsed.allows_write_to_pm),
+        };
       }
     }
   } catch {
     userId = null;
+    user = null;
   }
 
   return {
@@ -84,6 +150,9 @@ function verifyEitaaInitData(rawInitData: string): {
     expired,
     authDate: authDateRaw || null,
     userId,
+    user,
+    chatType: sanitizeText(params.get('chat_type'), 40),
+    startParam: sanitizeText(params.get('start_param'), 120),
     reason: expired ? 'auth_date_expired' : undefined,
   };
 }
@@ -176,6 +245,7 @@ async function startServer() {
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    // X-Frame-Options is intentionally omitted so Eitaa Web (DisplayOnWeb iframe) can embed the Mini App cleanly.
     next();
   });
 
@@ -299,6 +369,676 @@ async function startServer() {
     }
   });
 
+  // --- Server-Side Admin Username/Password Auth & User/Role Management (scrypt + Bearer token) ---
+  const DATA_ROOT = path.resolve(__dirname, 'data');
+  const ADMIN_STORE_FILE = path.resolve(DATA_ROOT, 'admin_accounts.json');
+  const ENV_ADMIN_USERNAME = (process.env.ADMIN_USERNAME || '').trim() || 'admin';
+  const ENV_ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || '').trim();
+  const USERNAME_RE = /^[a-zA-Z0-9._-]{3,40}$/;
+  const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+  type ManagedRole = 'super_admin' | 'admin' | 'user';
+  type ManagedStatus = 'active' | 'suspended';
+
+  interface StoredAccount {
+    id: string;
+    username: string;
+    displayName: string;
+    email: string;
+    role: ManagedRole;
+    status: ManagedStatus;
+    storagePreference: 'local' | 'server';
+    passwordSalt: string;
+    passwordHash: string;
+    createdAt: string;
+    updatedAt: string;
+    lastLoginAt: string;
+  }
+
+  interface StoredAuditEntry {
+    id: string;
+    actorUsername: string;
+    action:
+      | 'setup_super_admin'
+      | 'create_user'
+      | 'promote_admin'
+      | 'demote_admin'
+      | 'suspend_user'
+      | 'activate_user'
+      | 'reset_password'
+      | 'change_own_password'
+      | 'update_profile'
+      | 'delete_user';
+    targetUsername: string;
+    detail?: string;
+    createdAt: string;
+  }
+
+  interface AdminStoreData {
+    accounts: StoredAccount[];
+    auditLogs: StoredAuditEntry[];
+  }
+
+  interface AdminSession {
+    accountId: string;
+    username: string;
+    displayName: string;
+    email: string;
+    role: 'super_admin' | 'admin';
+    isEnvAdmin: boolean;
+    expiresAt: number;
+  }
+
+  const adminSessions = new Map<string, AdminSession>();
+  const loginFailures = new Map<string, {count: number; resetAt: number}>();
+
+  function hashPasswordScrypt(password: string): {salt: string; hash: string} {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+    return {salt, hash};
+  }
+
+  function verifyPasswordScrypt(password: string, salt: string, expectedHex: string): boolean {
+    try {
+      const derived = crypto.scryptSync(password, salt, 64);
+      const expected = Buffer.from(expectedHex, 'hex');
+      return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+    } catch {
+      return false;
+    }
+  }
+
+  function timingSafeStringEqual(a: string, b: string): boolean {
+    const bufA = Buffer.from(a, 'utf8');
+    const bufB = Buffer.from(b, 'utf8');
+    const len = Math.max(bufA.length, bufB.length);
+    const padA = Buffer.alloc(len);
+    const padB = Buffer.alloc(len);
+    bufA.copy(padA);
+    bufB.copy(padB);
+    return bufA.length === bufB.length && crypto.timingSafeEqual(padA, padB);
+  }
+
+  function loadAdminStore(): AdminStoreData {
+    try {
+      if (!ADMIN_STORE_FILE.startsWith(DATA_ROOT + path.sep)) {
+        return {accounts: [], auditLogs: []};
+      }
+      if (!fs.existsSync(ADMIN_STORE_FILE)) {
+        return {accounts: [], auditLogs: []};
+      }
+      const parsed = JSON.parse(fs.readFileSync(ADMIN_STORE_FILE, 'utf8')) as Partial<AdminStoreData>;
+      return {
+        accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
+        auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
+      };
+    } catch {
+      return {accounts: [], auditLogs: []};
+    }
+  }
+
+  function saveAdminStore(store: AdminStoreData): void {
+    if (!ADMIN_STORE_FILE.startsWith(DATA_ROOT + path.sep)) {
+      throw new Error('invalid_store_path');
+    }
+    if (!fs.existsSync(DATA_ROOT)) {
+      fs.mkdirSync(DATA_ROOT, {recursive: true});
+    }
+    const serialized = JSON.stringify(
+      {
+        accounts: store.accounts,
+        auditLogs: store.auditLogs.slice(0, 120),
+      },
+      null,
+      2,
+    );
+    const tmp = `${ADMIN_STORE_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, serialized, 'utf8');
+    fs.renameSync(tmp, ADMIN_STORE_FILE);
+  }
+
+  function toPublicAccount(acc: StoredAccount) {
+    return {
+      id: acc.id,
+      username: acc.username,
+      displayName: acc.displayName,
+      email: acc.email,
+      role: acc.role,
+      status: acc.status,
+      storagePreference: acc.storagePreference || 'local',
+      createdAt: acc.createdAt,
+      updatedAt: acc.updatedAt,
+      lastLoginAt: acc.lastLoginAt,
+    };
+  }
+
+  function issueAdminSession(session: Omit<AdminSession, 'expiresAt'>): string {
+    const token = crypto.randomBytes(32).toString('hex');
+    adminSessions.set(token, {...session, expiresAt: Date.now() + SESSION_TTL_MS});
+    return token;
+  }
+
+  function readBearerToken(req: Request): string {
+    const authHeader = String(req.headers.authorization || '');
+    if (!authHeader.startsWith('Bearer ')) return '';
+    return authHeader.slice(7).trim();
+  }
+
+  function getActiveAdminSession(req: Request): AdminSession | null {
+    const token = readBearerToken(req);
+    if (!token) return null;
+    const session = adminSessions.get(token);
+    if (!session) return null;
+    if (Date.now() > session.expiresAt) {
+      adminSessions.delete(token);
+      return null;
+    }
+    if (!session.isEnvAdmin) {
+      const store = loadAdminStore();
+      const live = store.accounts.find((a) => a.id === session.accountId);
+      if (!live || live.status === 'suspended' || live.role === 'user') {
+        adminSessions.delete(token);
+        return null;
+      }
+      session.displayName = live.displayName;
+      session.email = live.email;
+      session.role = live.role === 'super_admin' ? 'super_admin' : 'admin';
+    }
+    return session;
+  }
+
+  function revokeSessionsForAccount(accountId: string): void {
+    for (const [tok, sess] of adminSessions.entries()) {
+      if (sess.accountId === accountId) adminSessions.delete(tok);
+    }
+  }
+
+  function addAuditEntry(
+    store: AdminStoreData,
+    actorUsername: string,
+    action: StoredAuditEntry['action'],
+    targetUsername: string,
+    detail?: string,
+  ): void {
+    store.auditLogs.unshift({
+      id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      actorUsername,
+      action,
+      targetUsername,
+      detail,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  function checkRateLimit(ip: string): boolean {
+    const now = Date.now();
+    const rec = loginFailures.get(ip);
+    if (!rec || now > rec.resetAt) return true;
+    return rec.count < 10;
+  }
+
+  function recordLoginFailure(ip: string): void {
+    const now = Date.now();
+    const rec = loginFailures.get(ip);
+    if (!rec || now > rec.resetAt) {
+      loginFailures.set(ip, {count: 1, resetAt: now + 15 * 60 * 1000});
+    } else {
+      rec.count += 1;
+    }
+  }
+
+  function clearLoginFailures(ip: string): void {
+    loginFailures.delete(ip);
+  }
+
+  function hasAnyClaimedAdmin(store: AdminStoreData): boolean {
+    return store.accounts.some((a) => a.role === 'super_admin' || a.role === 'admin');
+  }
+
+  app.get('/api/admin-auth/status', (req: Request, res: Response) => {
+    const store = loadAdminStore();
+    const session = getActiveAdminSession(req);
+    const envOverride = Boolean(ENV_ADMIN_PASSWORD);
+    res.json({
+      ok: true,
+      envOverride,
+      needsSetup: !envOverride && !hasAnyClaimedAdmin(store),
+      authenticated: Boolean(session),
+      currentAdmin: session
+        ? {
+            id: session.accountId,
+            username: session.username,
+            displayName: session.displayName,
+            email: session.email,
+            role: session.role,
+            isEnvAdmin: session.isEnvAdmin,
+          }
+        : null,
+    });
+  });
+
+  app.post('/api/admin-auth/setup', (req: Request, res: Response) => {
+    if (ENV_ADMIN_PASSWORD) {
+      res.status(409).json({
+        ok: false,
+        error: 'نام کاربری و رمز عبور مدیر از طریق تنظیمات سرور (Secrets) تعریف شده است.',
+      });
+      return;
+    }
+    const store = loadAdminStore();
+    if (hasAnyClaimedAdmin(store)) {
+      res.status(409).json({
+        ok: false,
+        error: 'حساب ادمین اصلی قبلاً راه‌اندازی شده است. لطفاً با نام کاربری و کلمه عبور وارد شوید.',
+      });
+      return;
+    }
+
+    const username = sanitizeText(req.body?.username, 40).toLowerCase();
+    const displayName = sanitizeText(req.body?.displayName, 80) || 'مدیر اصلی آرامش';
+    const email = sanitizeText(req.body?.email, 160).toLowerCase();
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!USERNAME_RE.test(username)) {
+      res.status(400).json({
+        ok: false,
+        error: 'نام کاربری باید بین ۳ تا ۴۰ کاراکتر انگلیسی، عدد یا . _ - باشد.',
+      });
+      return;
+    }
+    if (password.length < 6 || password.length > 128) {
+      res.status(400).json({
+        ok: false,
+        error: 'کلمه عبور باید حداقل ۶ کاراکتر باشد.',
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const {salt, hash} = hashPasswordScrypt(password);
+    const superAdmin: StoredAccount = {
+      id: `usr_${crypto.randomBytes(6).toString('hex')}`,
+      username,
+      displayName,
+      email,
+      role: 'super_admin',
+      status: 'active',
+      storagePreference: 'server',
+      passwordSalt: salt,
+      passwordHash: hash,
+      createdAt: now,
+      updatedAt: now,
+      lastLoginAt: now,
+    };
+
+    store.accounts.unshift(superAdmin);
+    addAuditEntry(store, username, 'setup_super_admin', username, 'راه‌اندازی اولیه حساب ادمین اصلی');
+    saveAdminStore(store);
+
+    const token = issueAdminSession({
+      accountId: superAdmin.id,
+      username: superAdmin.username,
+      displayName: superAdmin.displayName,
+      email: superAdmin.email,
+      role: 'super_admin',
+      isEnvAdmin: false,
+    });
+
+    res.status(201).json({
+      ok: true,
+      token,
+      currentAdmin: {
+        id: superAdmin.id,
+        username: superAdmin.username,
+        displayName: superAdmin.displayName,
+        email: superAdmin.email,
+        role: superAdmin.role,
+        isEnvAdmin: false,
+      },
+    });
+  });
+
+  app.post('/api/admin-auth/login', (req: Request, res: Response) => {
+    const clientIp =
+      String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
+      req.socket.remoteAddress ||
+      'local';
+    if (!checkRateLimit(clientIp)) {
+      res.status(429).json({
+        ok: false,
+        error: 'تعداد تلاش‌های ناموفق زیاد بود. لطفاً چند دقیقه دیگر دوباره تلاش کنید.',
+      });
+      return;
+    }
+
+    const username = sanitizeText(req.body?.username, 40).toLowerCase();
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!username || !password) {
+      res.status(400).json({ok: false, error: 'نام کاربری و کلمه عبور را وارد کنید.'});
+      return;
+    }
+
+    // 1. Check authoritative env override first when configured
+    if (ENV_ADMIN_PASSWORD) {
+      const userOk = timingSafeStringEqual(username, ENV_ADMIN_USERNAME.toLowerCase());
+      const passOk = timingSafeStringEqual(password, ENV_ADMIN_PASSWORD);
+      if (userOk && passOk) {
+        clearLoginFailures(clientIp);
+        const token = issueAdminSession({
+          accountId: 'env_super_admin',
+          username: ENV_ADMIN_USERNAME.toLowerCase(),
+          displayName: 'ادمین اصلی سرور',
+          email: '',
+          role: 'super_admin',
+          isEnvAdmin: true,
+        });
+        res.json({
+          ok: true,
+          token,
+          currentAdmin: {
+            id: 'env_super_admin',
+            username: ENV_ADMIN_USERNAME.toLowerCase(),
+            displayName: 'ادمین اصلی سرور',
+            email: '',
+            role: 'super_admin',
+            isEnvAdmin: true,
+          },
+        });
+        return;
+      }
+    }
+
+    // 2. Check server-persisted accounts store
+    const store = loadAdminStore();
+    const account = store.accounts.find((a) => a.username === username);
+    if (!account || !verifyPasswordScrypt(password, account.passwordSalt, account.passwordHash)) {
+      recordLoginFailure(clientIp);
+      res.status(401).json({ok: false, error: 'نام کاربری یا کلمه عبور نادرست است.'});
+      return;
+    }
+    if (account.status === 'suspended') {
+      res.status(403).json({ok: false, error: 'این حساب کاربری موقتاً تعلیق شده است.'});
+      return;
+    }
+    if (account.role !== 'admin' && account.role !== 'super_admin') {
+      res.status(403).json({
+        ok: false,
+        error: 'این حساب نقش ادمین ندارد و مجاز به ورود به داشبورد ادمین نیست.',
+      });
+      return;
+    }
+
+    clearLoginFailures(clientIp);
+    account.lastLoginAt = new Date().toISOString();
+    account.updatedAt = account.lastLoginAt;
+    saveAdminStore(store);
+
+    const token = issueAdminSession({
+      accountId: account.id,
+      username: account.username,
+      displayName: account.displayName,
+      email: account.email,
+      role: account.role,
+      isEnvAdmin: false,
+    });
+
+    res.json({
+      ok: true,
+      token,
+      currentAdmin: {
+        id: account.id,
+        username: account.username,
+        displayName: account.displayName,
+        email: account.email,
+        role: account.role,
+        isEnvAdmin: false,
+      },
+    });
+  });
+
+  app.post('/api/admin-auth/logout', (req: Request, res: Response) => {
+    const token = readBearerToken(req);
+    if (token) adminSessions.delete(token);
+    res.json({ok: true});
+  });
+
+  app.post('/api/admin-auth/change-password', (req: Request, res: Response) => {
+    const session = getActiveAdminSession(req);
+    if (!session) {
+      res.status(401).json({ok: false, error: 'لطفاً ابتدا وارد داشبورد ادمین شوید.'});
+      return;
+    }
+    if (session.isEnvAdmin) {
+      res.status(400).json({
+        ok: false,
+        error: 'رمز ادمین سرور باید از طریق تنظیمات Secrets تغییر داده شود.',
+      });
+      return;
+    }
+    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      res.status(400).json({ok: false, error: 'کلمه عبور جدید باید حداقل ۶ کاراکتر باشد.'});
+      return;
+    }
+
+    const store = loadAdminStore();
+    const account = store.accounts.find((a) => a.id === session.accountId);
+    if (!account) {
+      res.status(404).json({ok: false, error: 'حساب کاربری پیدا نشد.'});
+      return;
+    }
+    if (!verifyPasswordScrypt(currentPassword, account.passwordSalt, account.passwordHash)) {
+      res.status(401).json({ok: false, error: 'کلمه عبور فعلی نادرست است.'});
+      return;
+    }
+
+    const {salt, hash} = hashPasswordScrypt(newPassword);
+    account.passwordSalt = salt;
+    account.passwordHash = hash;
+    account.updatedAt = new Date().toISOString();
+    addAuditEntry(store, session.username, 'change_own_password', account.username);
+    saveAdminStore(store);
+
+    res.json({ok: true});
+  });
+
+  app.get('/api/admin-users', (req: Request, res: Response) => {
+    const session = getActiveAdminSession(req);
+    if (!session) {
+      res.status(401).json({ok: false, error: 'لطفاً ابتدا با نام کاربری و کلمه عبور ادمین وارد شوید.'});
+      return;
+    }
+    const store = loadAdminStore();
+    res.json({
+      ok: true,
+      users: store.accounts.map(toPublicAccount),
+      auditLogs: store.auditLogs.slice(0, 50),
+    });
+  });
+
+  app.post('/api/admin-users', (req: Request, res: Response) => {
+    const session = getActiveAdminSession(req);
+    if (!session) {
+      res.status(401).json({ok: false, error: 'دسترسی غیرمجاز.'});
+      return;
+    }
+    const username = sanitizeText(req.body?.username, 40).toLowerCase();
+    const displayName = sanitizeText(req.body?.displayName, 80);
+    const email = sanitizeText(req.body?.email, 160).toLowerCase();
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const role: 'admin' | 'user' = req.body?.role === 'admin' ? 'admin' : 'user';
+    const storagePreference: 'local' | 'server' =
+      req.body?.storagePreference === 'server' ? 'server' : 'local';
+
+    if (!USERNAME_RE.test(username)) {
+      res.status(400).json({
+        ok: false,
+        error: 'نام کاربری باید بین ۳ تا ۴۰ کاراکتر انگلیسی، عدد یا . _ - باشد.',
+      });
+      return;
+    }
+    if (!displayName) {
+      res.status(400).json({ok: false, error: 'نام نمایشی الزامی است.'});
+      return;
+    }
+    if (password.length < 6 || password.length > 128) {
+      res.status(400).json({ok: false, error: 'کلمه عبور باید حداقل ۶ کاراکتر باشد.'});
+      return;
+    }
+
+    const store = loadAdminStore();
+    if (store.accounts.some((a) => a.username === username)) {
+      res.status(409).json({ok: false, error: 'این نام کاربری قبلاً ثبت شده است.'});
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const {salt, hash} = hashPasswordScrypt(password);
+    const created: StoredAccount = {
+      id: `usr_${crypto.randomBytes(6).toString('hex')}`,
+      username,
+      displayName,
+      email,
+      role,
+      status: 'active',
+      storagePreference,
+      passwordSalt: salt,
+      passwordHash: hash,
+      createdAt: now,
+      updatedAt: now,
+      lastLoginAt: now,
+    };
+
+    store.accounts.unshift(created);
+    addAuditEntry(
+      store,
+      session.username,
+      'create_user',
+      username,
+      role === 'admin' ? 'ایجاد حساب ادمین جدید' : 'ایجاد حساب کاربر جدید',
+    );
+    saveAdminStore(store);
+
+    res.status(201).json({ok: true, user: toPublicAccount(created)});
+  });
+
+  app.patch('/api/admin-users/:id', (req: Request, res: Response) => {
+    const session = getActiveAdminSession(req);
+    if (!session) {
+      res.status(401).json({ok: false, error: 'دسترسی غیرمجاز.'});
+      return;
+    }
+    const targetId = sanitizeText(req.params.id, 64);
+    const store = loadAdminStore();
+    const target = store.accounts.find((a) => a.id === targetId);
+    if (!target) {
+      res.status(404).json({ok: false, error: 'کاربر پیدا نشد.'});
+      return;
+    }
+
+    const isSelf = target.id === session.accountId;
+    const isSuper = target.role === 'super_admin';
+
+    if (typeof req.body?.displayName === 'string' && req.body.displayName.trim()) {
+      target.displayName = sanitizeText(req.body.displayName, 80);
+      addAuditEntry(store, session.username, 'update_profile', target.username, 'ویرایش نام نمایشی');
+    }
+    if (typeof req.body?.email === 'string') {
+      target.email = sanitizeText(req.body.email, 160).toLowerCase();
+    }
+    if (req.body?.storagePreference === 'local' || req.body?.storagePreference === 'server') {
+      target.storagePreference = req.body.storagePreference;
+    }
+
+    if (req.body?.role === 'admin' || req.body?.role === 'user') {
+      const nextRole = req.body.role as 'admin' | 'user';
+      if (isSuper && nextRole !== 'admin') {
+        res.status(403).json({ok: false, error: 'نقش ادمین اصلی قابل لغو نیست.'});
+        return;
+      }
+      if (isSelf && nextRole === 'user') {
+        res.status(403).json({ok: false, error: 'نمی‌توانید دسترسی ادمین خودتان را بردارید.'});
+        return;
+      }
+      if (target.role !== nextRole && !isSuper) {
+        target.role = nextRole;
+        if (nextRole === 'user') revokeSessionsForAccount(target.id);
+        addAuditEntry(
+          store,
+          session.username,
+          nextRole === 'admin' ? 'promote_admin' : 'demote_admin',
+          target.username,
+        );
+      }
+    }
+
+    if (req.body?.status === 'active' || req.body?.status === 'suspended') {
+      const nextStatus = req.body.status as ManagedStatus;
+      if ((isSuper || isSelf) && nextStatus === 'suspended') {
+        res.status(403).json({ok: false, error: 'امکان تعلیق این حساب وجود ندارد.'});
+        return;
+      }
+      if (target.status !== nextStatus) {
+        target.status = nextStatus;
+        if (nextStatus === 'suspended') revokeSessionsForAccount(target.id);
+        addAuditEntry(
+          store,
+          session.username,
+          nextStatus === 'suspended' ? 'suspend_user' : 'activate_user',
+          target.username,
+        );
+      }
+    }
+
+    if (typeof req.body?.newPassword === 'string' && req.body.newPassword.length > 0) {
+      if (req.body.newPassword.length < 6 || req.body.newPassword.length > 128) {
+        res.status(400).json({ok: false, error: 'کلمه عبور جدید باید حداقل ۶ کاراکتر باشد.'});
+        return;
+      }
+      const {salt, hash} = hashPasswordScrypt(req.body.newPassword);
+      target.passwordSalt = salt;
+      target.passwordHash = hash;
+      addAuditEntry(store, session.username, 'reset_password', target.username);
+    }
+
+    target.updatedAt = new Date().toISOString();
+    saveAdminStore(store);
+
+    res.json({ok: true, user: toPublicAccount(target)});
+  });
+
+  app.delete('/api/admin-users/:id', (req: Request, res: Response) => {
+    const session = getActiveAdminSession(req);
+    if (!session) {
+      res.status(401).json({ok: false, error: 'دسترسی غیرمجاز.'});
+      return;
+    }
+    const targetId = sanitizeText(req.params.id, 64);
+    const store = loadAdminStore();
+    const idx = store.accounts.findIndex((a) => a.id === targetId);
+    if (idx === -1) {
+      res.status(404).json({ok: false, error: 'کاربر پیدا نشد.'});
+      return;
+    }
+    const target = store.accounts[idx];
+    if (target.role === 'super_admin') {
+      res.status(403).json({ok: false, error: 'حساب ادمین اصلی قابل حذف نیست.'});
+      return;
+    }
+    if (target.id === session.accountId) {
+      res.status(403).json({ok: false, error: 'نمی‌توانید حساب خودتان را حذف کنید.'});
+      return;
+    }
+
+    store.accounts.splice(idx, 1);
+    revokeSessionsForAccount(target.id);
+    addAuditEntry(store, session.username, 'delete_user', target.username);
+    saveAdminStore(store);
+
+    res.json({ok: true});
+  });
+
   // Eitaa Mini App: HMAC-SHA256 validation per AuthorizationViaHash docs
   app.post('/api/eitaa/validate-init-data', (req: Request, res: Response) => {
     if (!EITAA_BOT_TOKEN) {
@@ -314,6 +1054,9 @@ async function startServer() {
       expired: result.expired,
       authDate: result.authDate,
       userId: result.userId,
+      user: result.user,
+      chatType: result.chatType,
+      startParam: result.startParam,
       reason: result.reason,
     });
   });

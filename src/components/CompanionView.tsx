@@ -26,6 +26,10 @@ import {
 } from 'lucide-react';
 import sanctuaryImage from '../assets/images/companion_sanctuary_nook_1798185784531.jpg';
 import {FAMILY_BOUNDARY_SCENARIOS} from '../data/content';
+import {CounselorOrb} from './CounselorOrb';
+import {SayNoStudio} from './SayNoStudio';
+import {VoiceInputButton} from './VoiceInputButton';
+import {startVoiceSession, type VoiceSessionHandle} from '../lib/voiceDictation';
 import {
   activateCompanionSubscription,
   addCompanionCredits,
@@ -100,7 +104,7 @@ const PERSONAS: Array<{id: CompanionPersona; label: string; desc: string}> = [
 ];
 
 const MODES: Array<{id: CompanionMode; label: string; hint: string}> = [
-  {id: 'default', label: 'درددلِ آرام', hint: 'گوش سپردن صمیمی همراه با پیشنهادهای ساده و سبک'},
+  {id: 'default', label: 'گفت‌وگوی روانشناسی', hint: 'گوش سپردن صمیمی همراه با تحلیل و پیشنهادهای علمی و ساده'},
   {id: 'just-listen', label: 'فقط گوش بده', hint: 'بدون سؤال، بدون نصیحت و بدون عجله برای راه‌حل'},
   {id: 'night-3am', label: 'آرامشِ شب', hint: 'پاسخ‌های کوتاه و لطیف برای سبک شدن ذهن پیش از خواب'},
   {id: 'anger-vent', label: 'سبک کردنِ خشم', hint: 'با خیال راحت هر چه آزارت داده بگو، بدون سرزنش'},
@@ -221,13 +225,37 @@ const TAAROF_EXAMPLES = [
   'می‌خواهند درباره قیمت و حق‌الزحمه تخفیف سنگین بگیرند.',
 ];
 
-const CHAT_TOPICS = [
-  {label: 'دلم کمی شلوغ است', starter: 'چند روز است استرس دارم و دلم کمی شلوغ و ناآرام است.'},
-  {label: 'نگرانی از آینده و پول', starter: 'این روزها فشار مالی و نگرانی از آینده خیلی خسته‌ام کرده.'},
-  {label: 'دلخوری در رابطه', starter: 'درباره یک موضوع در رابطه‌ام گیج و دلگیرم و می‌خواهم حرف بزنم.'},
-  {label: 'خستگی و فرسودگی', starter: 'احساس می‌کنم خیلی خسته‌ام و نیاز دارم کمی آرام بگیرم.'},
-  {label: 'افکار تکراری', starter: 'یک فکر تکراری ولم نمی‌کند و نمی‌گذارد آرام بخوابم.'},
-  {label: 'فقط یک هم‌صحبت', starter: 'امروز اتفاق خاصی نیفتاده، فقط دلم یک هم‌صحبت آرام می‌خواهد.'},
+const CHAT_TOPICS: Array<{label: string; hint: string; starter: string}> = [
+  {
+    label: 'دلم کمی شلوغ است',
+    hint: 'وقتی استرس و فشار روز روی دلت سنگینی می‌کند',
+    starter: 'چند روز است استرس دارم و دلم کمی شلوغ و ناآرام است.',
+  },
+  {
+    label: 'نگرانی از آینده و پول',
+    hint: 'مرتب کردن ذهن درباره‌ی تصمیم‌ها و فشارهای مالی',
+    starter: 'این روزها فشار مالی و نگرانی از آینده خیلی خسته‌ام کرده.',
+  },
+  {
+    label: 'دلخوری در رابطه',
+    hint: 'نگاه آرام به سوءتفاهم‌ها و احساسات حل‌نشده',
+    starter: 'درباره یک موضوع در رابطه‌ام گیج و دلگیرم و می‌خواهم حرف بزنم.',
+  },
+  {
+    label: 'خستگی و فرسودگی',
+    hint: 'پیدا کردن نقطه‌ی استراحت بدون عذاب وجدان',
+    starter: 'احساس می‌کنم خیلی خسته‌ام و نیاز دارم کمی آرام بگیرم.',
+  },
+  {
+    label: 'افکار تکراری شب',
+    hint: 'آرام کردن نشخوار فکری پیش از خواب',
+    starter: 'یک فکر تکراری ولم نمی‌کند و نمی‌گذارد آرام بخوابم.',
+  },
+  {
+    label: 'تمرین مرزبندی و نه گفتن',
+    hint: 'ساختن جمله‌های محترمانه بدون دلخوری',
+    starter: 'می‌خواهم تمرین کنم چطور محترمانه و بدون عذاب وجدان به یک درخواست نه بگویم.',
+  },
 ];
 
 interface TellMeResult {
@@ -323,6 +351,8 @@ export function CompanionView({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
+  const [voiceInterim, setVoiceInterim] = useState('');
+  const voiceSessionRef = useRef<VoiceSessionHandle | null>(null);
   const [heroImgBroken, setHeroImgBroken] = useState(false);
   const [confirmClearChat, setConfirmClearChat] = useState(false);
   const [mobileControlsOpen, setMobileControlsOpen] = useState(false);
@@ -344,7 +374,7 @@ export function CompanionView({
   const [taarofLoading, setTaarofLoading] = useState(false);
   const [taarofError, setTaarofError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [taarofMode, setTaarofMode] = useState<'analyzer' | 'family'>('analyzer');
+  const [taarofMode, setTaarofMode] = useState<'builder' | 'analyzer' | 'family'>('builder');
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [activeBoundaryId, setActiveBoundaryId] = useState<string>(FAMILY_BOUNDARY_SCENARIOS[0].id);
 
@@ -401,6 +431,7 @@ export function CompanionView({
   useEffect(() => {
     return () => {
       ambientAudio.stopVoice();
+      voiceSessionRef.current?.abort();
     };
   }, []);
 
@@ -410,46 +441,44 @@ export function CompanionView({
   };
 
   const handleToggleVoice = () => {
-    const SpeechRec =
-      (window as unknown as {SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown})
-        .SpeechRecognition ||
-      (window as unknown as {webkitSpeechRecognition?: unknown}).webkitSpeechRecognition;
-
-    if (!SpeechRec) {
-      setErrorMsg('تبدیل صدا به متن در این مرورگر در دسترس نیست؛ می‌توانی آرام تایپ کنی.');
-      return;
-    }
-
+    setErrorMsg(null);
     if (listening) {
+      triggerHaptic('light');
+      voiceSessionRef.current?.stop();
+      voiceSessionRef.current = null;
       setListening(false);
+      setVoiceInterim('');
       return;
     }
 
-    try {
-      const rec = new (SpeechRec as new () => {
-        lang: string;
-        interimResults: boolean;
-        onresult: (e: {results: ArrayLike<ArrayLike<{transcript: string}>>}) => void;
-        onerror: () => void;
-        onend: () => void;
-        start: () => void;
-      })();
-      rec.lang = 'fa-IR';
-      rec.interimResults = false;
-      setListening(true);
-      triggerHaptic('light');
-      rec.onresult = (e) => {
-        const transcript = e.results?.[0]?.[0]?.transcript || '';
-        if (transcript) {
-          setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+    triggerHaptic('select');
+    const handle = startVoiceSession({
+      lang: 'fa-IR',
+      continuous: true,
+      onStart: () => {
+        setListening(true);
+        setVoiceInterim('');
+      },
+      onInterim: (text) => setVoiceInterim(text),
+      onFinal: (chunk) => {
+        setInput((prev) => (prev ? `${prev} ${chunk}` : chunk));
+        triggerHaptic('light');
+      },
+      onError: (msg, fatal) => {
+        setErrorMsg(msg);
+        if (fatal) {
+          voiceSessionRef.current = null;
+          setListening(false);
+          setVoiceInterim('');
         }
-      };
-      rec.onerror = () => setListening(false);
-      rec.onend = () => setListening(false);
-      rec.start();
-    } catch {
-      setListening(false);
-    }
+      },
+      onEnd: () => {
+        voiceSessionRef.current = null;
+        setListening(false);
+        setVoiceInterim('');
+      },
+    });
+    if (handle) voiceSessionRef.current = handle;
   };
 
   const maybeAutoRead = (msg: ChatMessage) => {
@@ -545,7 +574,7 @@ export function CompanionView({
 
     recordSandboxTransaction({
       psychologistId: 'companion_credits',
-      psychologistName: 'همراه همدل',
+      psychologistName: 'همدل هوشمند',
       packageTitle: planInfo.title,
       amountToman: result.amountToman,
       gateway: result.gateway,
@@ -715,63 +744,78 @@ export function CompanionView({
     label: string;
     icon: typeof MessageCircleHeart;
   }> = [
-    {id: 'chat', label: 'درددل', icon: MessageCircleHeart},
-    {id: 'tellme', label: 'دلگرمی کوتاه', icon: HeartHandshake},
-    {id: 'taarof', label: 'گفت‌وگوی محترمانه', icon: MessageSquareText},
-    {id: 'settings', label: 'تنظیمات', icon: Settings2},
+    {id: 'chat', label: 'گفت‌وگو', icon: MessageCircleHeart},
+    {id: 'tellme', label: 'راهنمای فوری', icon: HeartHandshake},
+    {id: 'taarof', label: 'مهارت ارتباطی', icon: MessageSquareText},
+    {id: 'settings', label: 'شخصی‌سازی', icon: Settings2},
   ];
 
   return (
-    <div className="space-y-3 sm:space-y-4 animate-enter max-w-[920px] mx-auto">
-      {/* Slim single-row navigation bar — keeps the conversation front & center */}
-      <nav
-        aria-label="بخش‌های همراه همدل"
-        className="flex items-center gap-1 p-1 rounded-2xl bg-[#F2EBE0] dark:bg-[#1C2825] overflow-x-auto no-scrollbar"
-      >
-        {companionTabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = subTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                triggerHaptic('select');
-                setSubTab(tab.id);
-              }}
-              aria-current={active ? 'page' : undefined}
-              className={`min-h-[42px] px-3 sm:px-4 rounded-xl text-xs sm:text-[13px] font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 flex-1 ${
-                active
-                  ? ambianceTheme.accentBtn
-                  : 'text-[#5C5347] dark:text-[#A4B3AE] hover:text-[#221F1A] dark:hover:text-[#F4EFE6]'
-              }`}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+    <div className="space-y-4 sm:space-y-5 animate-enter max-w-[1180px] mx-auto">
+      {/* Top workspace header + crisp single-row navigation */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-3.5">
+        <div className="space-y-1 min-w-0">
+          <h1 className="text-xl sm:text-2xl font-extrabold text-[var(--ink)] tracking-tight">
+            همدل هوشمند
+          </h1>
+          <p className="text-xs sm:text-[13px] text-[var(--ink-muted)] truncate">
+            گفت‌وگوی ۲۴ ساعته · راهنمای فوری ذهن · تمرین مهارت‌های ارتباطی
+          </p>
+        </div>
 
-      {/* TAB 1: Focused Single-Viewport Chat Sanctuary */}
+        <nav
+          aria-label="بخش‌های همدل هوشمند"
+          className="flex items-center gap-1 p-1 rounded-2xl bg-[#EFE8DC]/90 dark:bg-[#192421] border border-[#E5DCCD]/70 dark:border-[#24342F] overflow-x-auto no-scrollbar w-full md:w-auto"
+        >
+          {companionTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = subTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  triggerHaptic('select');
+                  setSubTab(tab.id);
+                }}
+                aria-current={active ? 'page' : undefined}
+                className={`min-h-[42px] px-3 sm:px-4 rounded-xl text-xs sm:text-[13px] font-bold transition-all cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 flex-1 md:flex-initial ${
+                  active
+                    ? `${ambianceTheme.accentBtn} shadow-sm`
+                    : 'text-[#5C5347] dark:text-[#A4B3AE] hover:text-[#221F1A] dark:hover:text-[#F4EFE6]'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* TAB 1: Expansive Responsive Sanctuary Chat Workspace */}
       {subTab === 'chat' && (
-        <div className="max-w-[820px] mx-auto">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+          {/* Main Conversation Stage */}
           <div
-            className={`rounded-3xl border ${ambianceTheme.border} ${ambianceTheme.chatBg} flex flex-col h-[calc(100dvh-188px)] md:h-[calc(100dvh-164px)] min-h-[420px] max-h-[760px] overflow-hidden`}
+            className={`lg:col-span-8 rounded-3xl border ${ambianceTheme.border} ${ambianceTheme.chatBg} flex flex-col h-[calc(100dvh-212px)] md:h-[calc(100dvh-188px)] min-h-[470px] max-h-[780px] overflow-hidden shadow-[0_14px_42px_-24px_rgba(20,50,45,0.28)]`}
           >
             {/* Calm inner room bar */}
             <div
-              className={`px-3.5 sm:px-5 py-2.5 sm:py-3 border-b ${ambianceTheme.border} bg-white/75 dark:bg-[#141D1B]/80 backdrop-blur-sm flex items-center justify-between gap-2 shrink-0`}
+              className={`px-4 sm:px-5 py-3 border-b ${ambianceTheme.border} bg-white/80 dark:bg-[#141D1B]/85 backdrop-blur-md flex items-center justify-between gap-2.5 shrink-0`}
             >
-              <div className="min-w-0">
-                <p className="font-companion-literary text-lg font-semibold text-[#1E2B27] dark:text-[#F4EFE6] truncate">
-                  {companionDisplayName}
-                </p>
-                <p className="text-xs text-[#6E7D79] dark:text-[#96A8A2] truncate">
-                  <span>{PERSONAS.find((p) => p.id === persona)?.label}</span>
-                  <span className="mx-1.5" aria-hidden="true">·</span>
-                  <span>{activeModeObj.label}</span>
-                </p>
+              <div className="flex items-center gap-3 min-w-0">
+                <CounselorOrb ambiance={prefs.ambiance} size="sm" />
+                <div className="min-w-0">
+                  <p className="text-[15px] sm:text-base font-extrabold text-[#1E2B27] dark:text-[#F4EFE6] truncate">
+                    {companionDisplayName}
+                  </p>
+                  <p className="text-[11px] sm:text-xs text-[#6E7D79] dark:text-[#96A8A2] truncate">
+                    <span>{PERSONAS.find((p) => p.id === persona)?.label}</span>
+                    <span className="mx-1.5 opacity-45" aria-hidden="true">·</span>
+                    <span>{activeModeObj.label}</span>
+                  </p>
+                </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
@@ -781,31 +825,71 @@ export function CompanionView({
                     onToggleRain();
                   }}
                   title="پخش یا توقف صدای آرام باران"
-                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-medium cursor-pointer transition-colors border ${
+                  className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-semibold cursor-pointer transition-all border ${
                     rainActive
-                      ? `${ambianceTheme.accentBtn} border-transparent`
-                      : `${ambianceTheme.border} bg-white/80 dark:bg-[#1C2623] text-[#4C5852] dark:text-[#C4CFCB] hover:opacity-85`
+                      ? `${ambianceTheme.accentBtn} border-transparent shadow-sm`
+                      : `${ambianceTheme.border} bg-white/85 dark:bg-[#1C2623] text-[#4C5852] dark:text-[#C4CFCB] hover:opacity-85`
                   }`}
                 >
-                  <CloudRain className="h-3.5 w-3.5" />
+                  <CloudRain className="h-4 w-4" />
                   <span className="hidden sm:inline">{rainActive ? 'باران روشن' : 'صدای باران'}</span>
                 </button>
+                {messages.length > 0 && !confirmClearChat && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearChat(true)}
+                    aria-label="شروع گفت‌وگوی تازه"
+                    title="گفت‌وگوی تازه"
+                    className={`hidden lg:flex h-[40px] w-[40px] items-center justify-center rounded-xl border ${ambianceTheme.border} bg-white/85 dark:bg-[#1C2623] text-[#5E6B66] dark:text-[#A3B2AC] hover:text-[#9E473C] dark:hover:text-[#E1988E] cursor-pointer transition-colors`}
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setMobileControlsOpen((v) => !v)}
                   aria-label="تغییر لحن و حال گفتگو"
                   aria-expanded={mobileControlsOpen}
-                  className={`flex h-[38px] px-2.5 sm:px-3 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
+                  className={`flex lg:hidden h-[40px] px-3 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
                     mobileControlsOpen
                       ? `${ambianceTheme.accentBtn} border-transparent`
-                      : `${ambianceTheme.border} bg-white/80 dark:bg-[#1C2623] text-[#4C5852] dark:text-[#C4CFCB]`
+                      : `${ambianceTheme.border} bg-white/85 dark:bg-[#1C2623] text-[#4C5852] dark:text-[#C4CFCB]`
                   }`}
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">لحن و فضا</span>
+                  <span>لحن و فضا</span>
                 </button>
               </div>
             </div>
+
+            {/* Inline Clear Chat Confirm bar on desktop */}
+            {confirmClearChat && !mobileControlsOpen && (
+              <div className={`hidden lg:flex px-5 py-2.5 border-b ${ambianceTheme.border} bg-[#FCF4F2] dark:bg-[#2B1C1A] items-center justify-between gap-2 text-xs shrink-0 animate-enter`}>
+                <span className="font-semibold text-[#8A3B31] dark:text-[#F0B4AB]">
+                  گفت‌وگوی فعلی پاک شود و صفحه‌ی تازه باز شود؟
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearChat();
+                      setConfirmClearChat(false);
+                      flashSaved('صفحه‌ی گفتگو تازه و خالی شد.');
+                    }}
+                    className="min-h-[32px] px-3 rounded-lg bg-[#B84237] text-white font-bold cursor-pointer"
+                  >
+                    بله، تازه کن
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearChat(false)}
+                    className="min-h-[32px] px-3 rounded-lg bg-white/85 dark:bg-[#1B2522] text-[var(--ink-secondary)] font-semibold cursor-pointer"
+                  >
+                    انصراف
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Expandable quick mood/persona/clear drawer (available on mobile & desktop, hidden by default) */}
             {mobileControlsOpen && (
@@ -907,21 +991,25 @@ export function CompanionView({
             )}
 
             {/* Message area */}
-            <div className="flex-1 overflow-y-auto px-4 sm:px-7 py-6 space-y-5">
+            <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 sm:py-6 space-y-5">
               {messages.length === 0 && (
-                <div className="min-h-[300px] flex flex-col items-center justify-center text-center py-6 space-y-4">
-                  <p className={`font-companion-literary text-2xl sm:text-3xl font-medium ${ambianceTheme.accentText}`}>
-                    گوشِ جان سپرده‌ام
-                  </p>
-                  <p
-                    className={`${activeFontMeta.className} ${activeSizeMeta.msgClass} text-[#4C5852] dark:text-[#BCC8C3] max-w-md leading-[1.95]`}
-                  >
-                    {greetingName
-                      ? `${greetingName} جان، هر چیزی که این لحظه روی دلت سنگینی می‌کند را آرام بنویس یا با میکروفون بگو. قرار نیست کلمه‌ها کامل و مرتب باشند.`
-                      : 'هر چیزی که این لحظه روی دلت سنگینی می‌کند را آرام بنویس یا با میکروفون بگو. قرار نیست کلمه‌ها کامل و مرتب باشند.'}
-                  </p>
+                <div className="min-h-full flex flex-col items-center justify-center text-center py-4 sm:py-6 space-y-5">
+                  <div className="flex flex-col items-center space-y-3">
+                    <CounselorOrb ambiance={prefs.ambiance} size="lg" />
+                    <h2 className={`font-companion-literary text-2xl sm:text-3xl font-semibold ${ambianceTheme.accentText}`}>
+                      ذهنت را همین‌جا سبک کن
+                    </h2>
+                    <p
+                      className={`${activeFontMeta.className} text-[14px] sm:text-[15px] text-[#52605C] dark:text-[#BCC8C3] max-w-md leading-[1.9]`}
+                    >
+                      {greetingName
+                        ? `${greetingName} جان، هر فکری که الان درگیرت کرده را بی‌قضاوت بنویس یا با میکروفون بگو؛ لازم نیست جمله‌ها مرتب باشند.`
+                        : 'هر فکری که الان درگیرت کرده را بی‌قضاوت بنویس یا با میکروفون بگو؛ لازم نیست جمله‌ها مرتب باشند.'}
+                    </p>
+                  </div>
+
                   {prefs.showQuickTopics && (
-                    <div className="flex flex-wrap justify-center gap-2 pt-2 max-w-xl">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full max-w-2xl text-right pt-1">
                       {CHAT_TOPICS.map((t) => (
                         <button
                           key={t.label}
@@ -930,9 +1018,17 @@ export function CompanionView({
                             triggerHaptic('light');
                             setInput(t.starter);
                           }}
-                          className={`${activeFontMeta.className} min-h-[40px] px-4 rounded-2xl border ${ambianceTheme.border} bg-white/85 dark:bg-[#1E2825] text-[14px] text-[#35433E] dark:text-[#DCE6E2] hover:opacity-85 cursor-pointer transition-opacity`}
+                          className={`group min-h-[68px] p-3.5 sm:p-4 rounded-2xl border ${ambianceTheme.border} bg-white/88 dark:bg-[#1C2623]/90 hover:-translate-y-0.5 hover:shadow-sm transition-all cursor-pointer flex items-center justify-between gap-3 text-right`}
                         >
-                          {t.label}
+                          <div className="min-w-0 space-y-0.5">
+                            <p className="text-xs sm:text-[13px] font-extrabold text-[#1E2B27] dark:text-[#F4EFE6] truncate">
+                              {t.label}
+                            </p>
+                            <p className="text-[11px] text-[#6A7873] dark:text-[#96ABA5] truncate">
+                              {t.hint}
+                            </p>
+                          </div>
+                          <ArrowLeft className={`h-4 w-4 shrink-0 opacity-45 group-hover:opacity-100 group-hover:-translate-x-0.5 transition-all ${ambianceTheme.accentText}`} />
                         </button>
                       ))}
                     </div>
@@ -947,16 +1043,21 @@ export function CompanionView({
                     key={msg.id}
                     className={`flex flex-col ${isUser ? 'items-start' : 'items-end'}`}
                   >
-                    <div
-                      className={`max-w-[90%] sm:max-w-[80%] rounded-3xl px-5 py-3.5 whitespace-pre-line shadow-[0_1px_2px_rgba(20,30,26,0.04)] ${activeFontMeta.className} ${activeSizeMeta.msgClass} ${
-                        isUser
-                          ? `${ambianceTheme.userBubble} rounded-tr-lg`
-                          : msg.safetyAlert
-                            ? 'bg-[#F8EAE7] dark:bg-[#33201D] text-[#6B2D26] dark:text-[#F4CFC9] border border-[#C67B71]/40 rounded-tl-lg'
-                            : `${ambianceTheme.aiBubble} rounded-tl-lg`
-                      }`}
-                    >
-                      {msg.text}
+                    <div className={`flex items-end gap-2 max-w-[92%] sm:max-w-[82%] ${isUser ? '' : 'flex-row-reverse'}`}>
+                      {!isUser && (
+                        <CounselorOrb ambiance={prefs.ambiance} size="xs" className="hidden sm:block mb-1" />
+                      )}
+                      <div
+                        className={`rounded-3xl px-4 sm:px-5 py-3.5 whitespace-pre-line shadow-[0_2px_10px_-6px_rgba(20,30,26,0.14)] ${activeFontMeta.className} ${activeSizeMeta.msgClass} ${
+                          isUser
+                            ? `${ambianceTheme.userBubble} rounded-tr-lg`
+                            : msg.safetyAlert
+                              ? 'bg-[#F8EAE7] dark:bg-[#33201D] text-[#6B2D26] dark:text-[#F4CFC9] border border-[#C67B71]/40 rounded-tl-lg'
+                              : `${ambianceTheme.aiBubble} rounded-tl-lg`
+                        }`}
+                      >
+                        {msg.text}
+                      </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-3 mt-1.5 px-2">
                       <span className="text-[11px] text-[#7A847F] dark:text-[#8E9E98] tabular-nums">
@@ -1079,6 +1180,18 @@ export function CompanionView({
                   {creditNotice}
                 </p>
               )}
+              {listening && (
+                <div className="mb-2 px-3 py-2 rounded-xl bg-[#E9F4F0] dark:bg-[#172B25] flex items-center gap-2.5 text-xs text-[#14635C] dark:text-[#78C6B7] animate-enter">
+                  <div className="flex items-center gap-[3px] h-4 shrink-0" aria-hidden="true">
+                    <span className="w-[3px] h-3 rounded-full bg-current animate-voice-bar-1" />
+                    <span className="w-[3px] h-4 rounded-full bg-current animate-voice-bar-2" />
+                    <span className="w-[3px] h-2.5 rounded-full bg-current animate-voice-bar-3" />
+                  </div>
+                  <span className="truncate font-medium">
+                    {voiceInterim || 'در حال شنیدن صدای تو… آرام صحبت کن'}
+                  </span>
+                </div>
+              )}
               <div className="flex items-end gap-2">
                 <button
                   type="button"
@@ -1114,13 +1227,141 @@ export function CompanionView({
                   disabled={!input.trim() || loading}
                   aria-label="فرستادن پیام"
                   title="فرستادن"
-                  className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl disabled:opacity-40 cursor-pointer transition-colors ${ambianceTheme.accentBtn}`}
+                  className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl disabled:opacity-40 cursor-pointer transition-all active:scale-[0.95] ${ambianceTheme.accentBtn}`}
                 >
                   <Send className="h-4 w-4" />
                 </button>
               </div>
             </div>
           </div>
+
+          {/* Desktop Right Studio Rail — Live Tone, Mode & Ambiance */}
+          <aside className="hidden lg:flex lg:col-span-4 flex-col gap-4">
+            {/* Atmospheric Iranian Sanctuary Card */}
+            <div className={`relative h-40 rounded-3xl overflow-hidden border ${ambianceTheme.border} shrink-0`}>
+              <img
+                src={sanctuaryImage}
+                alt="گوشه‌ی آرام و نورگیر برای گفت‌وگو با همدل هوشمند"
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0D1A16]/90 via-[#0D1A16]/42 to-transparent" />
+              <div className="relative z-10 h-full p-5 flex flex-col justify-end text-white space-y-1">
+                <p className="text-[11px] font-semibold text-white/80">
+                  فضای فعلی · {AMBIANCES[prefs.ambiance]?.label}
+                </p>
+                <p className="text-sm font-extrabold leading-snug">
+                  هر چیزی که امروز ذهنت را خسته کرده، همین‌جا آرام بگو.
+                </p>
+              </div>
+            </div>
+
+            {/* Persona & Mode Controls */}
+            <div className={`flex-1 rounded-3xl border ${ambianceTheme.border} bg-white/85 dark:bg-[#141E1B] p-5 space-y-5`}>
+              <div className="space-y-2.5">
+                <p className="text-xs font-extrabold text-[var(--ink)]">لحن پاسخ‌گویی</p>
+                <div className="space-y-1">
+                  {PERSONAS.map((p) => {
+                    const active = persona === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic('select');
+                          setPersona(p.id);
+                        }}
+                        className={`w-full text-right px-3.5 py-2.5 rounded-2xl transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                          active
+                            ? `${ambianceTheme.accentBtn} shadow-sm`
+                            : 'hover:bg-[#F3EDE3] dark:hover:bg-[#1D2A26] text-[var(--ink)]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold truncate">{p.label}</p>
+                          <p className={`text-[11px] truncate ${active ? 'text-white/85 dark:text-[#0C1412]/80' : 'text-[var(--ink-muted)]'}`}>
+                            {p.desc}
+                          </p>
+                        </div>
+                        {active && <Check className="h-4 w-4 shrink-0" strokeWidth={2.5} />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-[var(--border)] space-y-2.5">
+                <p className="text-xs font-extrabold text-[var(--ink)]">حال و هوای گفت‌وگو</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {MODES.map((m) => {
+                    const active = activeMode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        title={m.hint}
+                        onClick={() => {
+                          triggerHaptic('select');
+                          onChangeMode(m.id);
+                        }}
+                        className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors truncate ${
+                          active
+                            ? `${ambianceTheme.accentBtn}`
+                            : 'bg-[#F3EDE3] dark:bg-[#1C2824] text-[#4C5852] dark:text-[#BACAC4] hover:opacity-85'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-[var(--ink-muted)] leading-relaxed">
+                  {activeModeObj.hint}
+                </p>
+              </div>
+
+              <div className="pt-4 border-t border-[var(--border)] space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-extrabold text-[var(--ink)]">رنگ و نور فضا</p>
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('settings')}
+                    className={`text-[11px] font-bold cursor-pointer hover:underline ${ambianceTheme.accentText}`}
+                  >
+                    فونت و بیشتر
+                  </button>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  {(Object.keys(AMBIANCES) as CompanionAmbiance[]).map((ambKey) => {
+                    const amb = AMBIANCES[ambKey];
+                    const active = prefs.ambiance === ambKey;
+                    return (
+                      <button
+                        key={ambKey}
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic('light');
+                          onUpdatePrefs({ambiance: ambKey});
+                        }}
+                        title={amb.label}
+                        aria-label={amb.label}
+                        className={`flex flex-col items-center gap-1 p-1.5 rounded-xl border cursor-pointer transition-all ${
+                          active
+                            ? 'border-[#14635C] dark:border-[#78C6B7] bg-[#F4F8F6] dark:bg-[#1C2B27]'
+                            : 'border-transparent hover:bg-[#F5EFE6] dark:hover:bg-[#1C2824]'
+                        }`}
+                      >
+                        <span className={`h-6 w-6 rounded-full border border-black/10 ${amb.swatch}`} />
+                        <span className="text-[10px] font-semibold text-[var(--ink-muted)] truncate max-w-full">
+                          {amb.label.split(' ')[0]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </aside>
         </div>
       )}
 
@@ -1130,10 +1371,10 @@ export function CompanionView({
           <div className="lg:col-span-6 sanctuary-surface rounded-3xl p-4 sm:p-7 space-y-4 sm:space-y-5">
             <div>
               <h2 className="font-companion-literary text-2xl font-semibold text-[#1E2B27] dark:text-[#F4EFE6]">
-                یک دلگرمیِ کوتاه برای همین لحظه
+                راهنمای فوری برای همین لحظه
               </h2>
-              <p className={`${activeFontMeta.className} text-[16px] text-[#52605C] dark:text-[#A9B8B2] mt-1 leading-relaxed`}>
-                وقتی حوصله‌ی گفت‌وگوی طولانی نداری، فقط کوتاه بنویس چه اتفاقی افتاده؛ قدم به قدم کنار هم نگاهش می‌کنیم.
+              <p className={`${activeFontMeta.className} text-[15px] text-[#52605C] dark:text-[#A9B8B2] mt-1 leading-relaxed`}>
+                وقتی حوصله‌ی گفت‌وگوی طولانی نداری، فقط کوتاه بنویس چه شده تا یک تحلیل آرام، پرسش شفاف‌کننده و قدم عملی همین لحظه بگیری.
               </p>
             </div>
 
@@ -1181,13 +1422,26 @@ export function CompanionView({
               </div>
             </div>
 
-            <textarea
-              rows={4}
-              value={situation}
-              onChange={(e) => setSituation(e.target.value)}
-              placeholder="در یکی دو خط آرام بنویس چه شده…"
-              className={`w-full rounded-2xl border ${ambianceTheme.border} bg-[#FBF8F3] dark:bg-[#0E1514] p-4 ${activeFontMeta.className} ${activeSizeMeta.inputClass} text-[#221F1A] dark:text-[#F4EFE6] placeholder:text-[#8B8376] focus:outline-none focus:border-[#1D5A52] dark:focus:border-[#75C2B2]`}
-            />
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#6E7D79] dark:text-[#9EB0AA]">
+                  شرح کوتاه موقعیت
+                </span>
+                <VoiceInputButton
+                  onTranscript={(chunk) =>
+                    setSituation((prev) => (prev ? `${prev} ${chunk}` : chunk))
+                  }
+                  onError={(msg) => setTellMeError(msg)}
+                />
+              </div>
+              <textarea
+                rows={4}
+                value={situation}
+                onChange={(e) => setSituation(e.target.value)}
+                placeholder="در یکی دو خط آرام بنویس یا با میکروفون بگو چه شده…"
+                className={`w-full rounded-2xl border ${ambianceTheme.border} bg-[#FBF8F3] dark:bg-[#0E1514] p-4 ${activeFontMeta.className} ${activeSizeMeta.inputClass} text-[#221F1A] dark:text-[#F4EFE6] placeholder:text-[#8B8376] focus:outline-none focus:border-[#1D5A52] dark:focus:border-[#75C2B2]`}
+              />
+            </div>
 
             <button
               type="button"
@@ -1259,10 +1513,21 @@ export function CompanionView({
         </div>
       )}
 
-      {/* TAB 3: Respectful Conversations / Taarof */}
+      {/* TAB 3: Say No & Respectful Boundaries */}
       {subTab === 'taarof' && (
         <div className="space-y-4">
           <div className="flex sm:inline-flex items-center gap-1 p-1 rounded-xl bg-[#EFE9DF] dark:bg-[#1B2522] overflow-x-auto no-scrollbar">
+            <button
+              type="button"
+              onClick={() => setTaarofMode('builder')}
+              className={`min-h-[40px] px-3 sm:px-4 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 flex-1 sm:flex-initial ${
+                taarofMode === 'builder'
+                  ? ambianceTheme.accentBtn
+                  : 'text-[#52605C] dark:text-[#9EB0AA]'
+              }`}
+            >
+              سازنده‌ی نه و تمرین
+            </button>
             <button
               type="button"
               onClick={() => setTaarofMode('analyzer')}
@@ -1287,7 +1552,19 @@ export function CompanionView({
             </button>
           </div>
 
-          {taarofMode === 'family' ? (
+          {taarofMode === 'builder' ? (
+            <SayNoStudio
+              accentBtnClass={ambianceTheme.accentBtn}
+              accentTextClass={ambianceTheme.accentText}
+              borderClass={ambianceTheme.border}
+              fontClassName={activeFontMeta.className}
+              onPracticeInChat={(prompt) => {
+                setInput(prompt);
+                setSubTab('chat');
+                triggerHaptic('select');
+              }}
+            />
+          ) : taarofMode === 'family' ? (
             (() => {
               const sc =
                 FAMILY_BOUNDARY_SCENARIOS.find((x) => x.id === activeBoundaryId) ||
@@ -1396,13 +1673,26 @@ export function CompanionView({
                   ))}
                 </div>
 
-                <textarea
-                  rows={4}
-                  value={scenario}
-                  onChange={(e) => setScenario(e.target.value)}
-                  placeholder="مثلاً: اصرار می‌کنند وام یا کارشان را ضمانت کنم…"
-                  className={`w-full rounded-2xl border ${ambianceTheme.border} bg-[#FBF8F3] dark:bg-[#0E1514] p-4 ${activeFontMeta.className} ${activeSizeMeta.inputClass} text-[#221F1A] dark:text-[#F4EFE6] placeholder:text-[#8B8376] focus:outline-none focus:border-[#1D5A52] dark:focus:border-[#75C2B2]`}
-                />
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#6E7D79] dark:text-[#9EB0AA]">
+                      توضیح موقعیت
+                    </span>
+                    <VoiceInputButton
+                      onTranscript={(chunk) =>
+                        setScenario((prev) => (prev ? `${prev} ${chunk}` : chunk))
+                      }
+                      onError={(msg) => setTaarofError(msg)}
+                    />
+                  </div>
+                  <textarea
+                    rows={4}
+                    value={scenario}
+                    onChange={(e) => setScenario(e.target.value)}
+                    placeholder="مثلاً: اصرار می‌کنند وام یا کارشان را ضمانت کنم…"
+                    className={`w-full rounded-2xl border ${ambianceTheme.border} bg-[#FBF8F3] dark:bg-[#0E1514] p-4 ${activeFontMeta.className} ${activeSizeMeta.inputClass} text-[#221F1A] dark:text-[#F4EFE6] placeholder:text-[#8B8376] focus:outline-none focus:border-[#1D5A52] dark:focus:border-[#75C2B2]`}
+                  />
+                </div>
 
                 <div className="space-y-1">
                   <p className="text-xs text-[#6E7D79] dark:text-[#8E9F99]">نمونه‌های پرتکرار:</p>
@@ -1534,7 +1824,8 @@ export function CompanionView({
                   امروز کمی خسته‌ام و دلم یک هم‌صحبت آرام می‌خواهد.
                 </div>
               </div>
-              <div className="flex justify-end">
+              <div className="flex items-end justify-end gap-2">
+                <CounselorOrb ambiance={prefs.ambiance} size="xs" className="hidden sm:block mb-1" />
                 <div className={`rounded-3xl rounded-tl-lg px-5 py-3.5 ${activeFontMeta.className} ${activeSizeMeta.msgClass} ${ambianceTheme.aiBubble}`}>
                   {greetingName ? `${greetingName} جان، ` : 'دوست خوبم، '}
                   {prefs.replyLength === 'short'
@@ -1763,7 +2054,7 @@ export function CompanionView({
                   checked={prefs.showQuickTopics}
                   onChange={(v) => onUpdatePrefs({showQuickTopics: v})}
                   label="پیشنهادهای شروع گفتگو"
-                  description="وقتی صفحه‌ی درددل خالی است، جملات نرم شروع را نشان بده."
+                  description="وقتی صفحه‌ی گفت‌وگو خالی است، پیشنهادهای شروع چت را نشان بده."
                   accentClass="bg-[#1D5A52] dark:bg-[#75C2B2]"
                 />
                 <SettingSwitch
@@ -1872,7 +2163,7 @@ export function CompanionView({
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1">
                   <h3 className="text-base font-bold text-[var(--ink)]">
-                    افزایش اعتبار و اشتراک همراه همدل
+                    افزایش اعتبار و اشتراک همدل هوشمند
                   </h3>
                   <p className="text-xs text-[var(--ink-muted)] leading-relaxed tabular-nums">
                     {quota.activePlan !== 'none' && quota.planExpiresAt
@@ -2024,16 +2315,16 @@ export function CompanionView({
         return (
           <IranianSandboxGateway
             open={selectedCreditPlan !== null}
-            psychologistName="همراه همدل"
+            psychologistName="همدل هوشمند"
             packageTitle={activePlanInfo.title}
             slot={activePlanInfo.slot}
             mode={activePlanInfo.mode}
             itemKind="companion"
             amountToman={activePlanInfo.amountToman}
-            merchantSubtitle="آرامش · اعتبار و اشتراک همراه همدل"
+            merchantSubtitle="آرامش · اعتبار و اشتراک همدل هوشمند"
             detailRowLabel="نوع بسته"
-            returnButtonLabel="بازگشت به همراه همدل"
-            successTitle="بسته همراه همدل با موفقیت فعال شد"
+            returnButtonLabel="بازگشت به همدل هوشمند"
+            successTitle="بسته همدل هوشمند با موفقیت فعال شد"
             successDescription="پرداخت تأیید شد و دسترسی یا اعتبار بسته به حسابت افزوده گردید."
             onBeforeRedirect={(authority, orderId) => {
               if (!selectedCreditPlan) return;

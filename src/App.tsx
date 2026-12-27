@@ -2,6 +2,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AppLockGate} from './components/AppLockGate';
 import {AppShell} from './components/AppShell';
 import {CalmView} from './components/CalmView';
+import {CalmingReminderBanner} from './components/CalmingReminderBanner';
 import {CompanionView} from './components/CompanionView';
 import {CultureView} from './components/CultureView';
 import {GratitudeReminderBanner} from './components/GratitudeReminderBanner';
@@ -10,10 +11,19 @@ import {HeaderAudioControl} from './components/HeaderAudioControl';
 import {ManageView} from './components/ManageView';
 import {MiniSoundBar} from './components/MiniSoundBar';
 import {OfflineBanner} from './components/OfflineBannerAndInstall';
+import {GlobalVoiceAssistant} from './components/GlobalVoiceAssistant';
 import {SosCalmModal} from './components/SosCalmModal';
 import {TodayView} from './components/TodayView';
 import {SOUND_TRACKS} from './data/content';
 import {ambientAudio, type AudioPlaybackStatus} from './lib/audioEngine';
+import {
+  getGentleNotificationCopy,
+  getPersianWeekdayIndex,
+  isWithinQuietHours,
+  playGentleChime,
+  sendSystemNotification,
+  type CalmingNotificationKind,
+} from './lib/calmChime';
 import {getMoodLabel} from './lib/moodStore';
 import {
   hasLoggedGratitudeToday,
@@ -21,13 +31,20 @@ import {
   shouldTriggerGratitudeReminder,
 } from './lib/gratitudeReminder';
 import {
+  EITAA_ALL_EVENTS,
   applyEitaaSafeAreaCssVars,
+  applyEitaaThemeCssVars,
   getEitaaWebApp,
   getStartParam,
+  isInsideEitaa,
   logEitaaEvent,
   resolveStartParamTarget,
+  setEitaaClosingConfirmation,
+  setEitaaWindowSecure,
   syncEitaaChromeColors,
   triggerHaptic,
+  validateInitDataOnServer,
+  type EitaaVerifiedIdentity,
 } from './lib/eitaaSdk';
 import {
   activateCompanionSubscription,
@@ -41,6 +58,7 @@ import {dispatchPaymentNotifications} from './lib/notificationService';
 import {
   DEFAULT_APP_STATE,
   DEFAULT_COMPANION_PREFS,
+  DEFAULT_REMINDER_PREFS,
   DEFAULT_USER_PROFILE,
   ZERO_VOLUMES,
   createId,
@@ -56,6 +74,7 @@ import type {
   CompanionMode,
   ModuleVisibility,
   MoodId,
+  MoodLogDetails,
   NavTab,
   SoundTrackId,
   TriggerTag,
@@ -81,6 +100,7 @@ export default function App() {
     tab: 'today',
     nonce: 0,
   });
+  const [eitaaVerified, setEitaaVerified] = useState<EitaaVerifiedIdentity | null>(null);
 
   // Companion mode (auto switches to night-3am during late hours, else honors user's defaultMode)
   const [companionMode, setCompanionMode] = useState<CompanionMode>(() => {
@@ -104,6 +124,16 @@ export default function App() {
 
   // Smart daily gratitude in-app reminder banner state
   const [gratitudeBannerMode, setGratitudeBannerMode] = useState<'none' | 'live' | 'preview'>('none');
+
+  // Calming scheduled notification banner state
+  const [calmBanner, setCalmBanner] = useState<{
+    kind: CalmingNotificationKind;
+    title: string;
+    body: string;
+    isPreview?: boolean;
+  } | null>(null);
+  const firedRemindersRef = useRef<Set<string>>(new Set());
+  const calmSnoozeRef = useRef<{until: number; kind: CalmingNotificationKind; title: string; body: string} | null>(null);
 
   // Server vault auto-sync status & loop-safe payload fingerprint
   const [vaultSyncStatus, setVaultSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
@@ -148,6 +178,104 @@ export default function App() {
       setGratitudeBannerMode('none');
     }
   }, [gratitudeBannerMode, state.gratitude]);
+
+  // Smart calming reminder scheduler honoring quiet hours, active Persian weekdays, delivery channel, chime & snooze
+  useEffect(() => {
+    const prefs = {
+      ...DEFAULT_REMINDER_PREFS,
+      ...(state.settings.reminderPrefs || {}),
+      activeDays: Array.isArray(state.settings.reminderPrefs?.activeDays)
+        ? state.settings.reminderPrefs!.activeDays
+        : DEFAULT_REMINDER_PREFS.activeDays,
+      customReminders: Array.isArray(state.settings.reminderPrefs?.customReminders)
+        ? state.settings.reminderPrefs!.customReminders
+        : [],
+    };
+
+    const fire = (kind: CalmingNotificationKind, customLabel?: string) => {
+      const copy = getGentleNotificationCopy(kind, prefs.gentleTone, customLabel);
+      if (prefs.deliveryChannel === 'in-app' || prefs.deliveryChannel === 'both') {
+        setCalmBanner({kind, title: copy.title, body: copy.body});
+      }
+      if (prefs.deliveryChannel === 'browser' || prefs.deliveryChannel === 'both') {
+        sendSystemNotification(copy.title, copy.body);
+      }
+      playGentleChime(prefs.chimeSound);
+    };
+
+    const checkCalmReminders = () => {
+      if (locked) return;
+      const now = new Date();
+      if (
+        calmSnoozeRef.current &&
+        Date.now() >= calmSnoozeRef.current.until
+      ) {
+        const snoozed = calmSnoozeRef.current;
+        calmSnoozeRef.current = null;
+        setCalmBanner({kind: snoozed.kind, title: snoozed.title, body: snoozed.body});
+        playGentleChime(prefs.chimeSound);
+        return;
+      }
+
+      if (!prefs.activeDays.includes(getPersianWeekdayIndex(now))) return;
+      if (
+        isWithinQuietHours(
+          now,
+          prefs.quietHoursEnabled,
+          prefs.quietHoursStart,
+          prefs.quietHoursEnd,
+        )
+      ) {
+        return;
+      }
+
+      const today = getTodayKey();
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+      const tryFire = (key: string, kind: CalmingNotificationKind, customLabel?: string) => {
+        if (firedRemindersRef.current.has(key)) return;
+        firedRemindersRef.current.add(key);
+        fire(kind, customLabel);
+      };
+
+      if (state.settings.morningReminderEnabled && hhmm === state.settings.morningReminderTime) {
+        tryFire(`${today}:morning:${hhmm}`, 'morning');
+      }
+      if (
+        state.settings.modules.medicationReminder &&
+        state.settings.medicationLabel &&
+        state.settings.medicationTakenDate !== today &&
+        hhmm === state.settings.medicationTime
+      ) {
+        tryFire(`${today}:med:${hhmm}`, 'medication', state.settings.medicationLabel);
+      }
+      if (prefs.sleepPrepEnabled && hhmm === prefs.sleepPrepTime) {
+        tryFire(`${today}:sleep:${hhmm}`, 'sleep');
+      }
+      for (const custom of prefs.customReminders) {
+        if (custom.enabled && hhmm === custom.time) {
+          tryFire(`${today}:custom:${custom.id}:${hhmm}`, 'custom', custom.label);
+        }
+      }
+      if (
+        state.settings.breathReminderEnabled &&
+        now.getMinutes() === 0 &&
+        now.getHours() % Math.max(1, state.settings.breathIntervalHours) === 0
+      ) {
+        tryFire(`${today}:breath:${now.getHours()}`, 'breath');
+      }
+      if (
+        prefs.waterPauseEnabled &&
+        now.getMinutes() === 30 &&
+        now.getHours() % Math.max(1, prefs.waterPauseIntervalHours) === 0
+      ) {
+        tryFire(`${today}:water:${now.getHours()}`, 'water');
+      }
+    };
+
+    const timer = window.setInterval(checkCalmReminders, 30_000);
+    return () => window.clearInterval(timer);
+  }, [locked, state.settings]);
 
   // Persist app state automatically (always keeps local backup + optional debounced server vault sync)
   useEffect(() => {
@@ -215,7 +343,7 @@ export default function App() {
     syncEitaaChromeColors(isDark);
   }, [state.settings.theme, state.settings.largeText]);
 
-  // Eitaa Mini App SDK initialization, safe-area sync, events, SettingsButton, and start_param deep linking
+  // Eitaa Mini App SDK initialization, theme CSS vars, safe-area sync, HMAC verification, ALL events, SettingsButton & start_param deep linking
   useEffect(() => {
     let cleanup: (() => void) | null = null;
     let initDone = false;
@@ -229,10 +357,56 @@ export default function App() {
         wa.ready();
         wa.expand();
         applyEitaaSafeAreaCssVars(wa);
+        applyEitaaThemeCssVars(wa);
         syncEitaaChromeColors(document.documentElement.classList.contains('dark'));
         logEitaaEvent('ready', `platform=${wa.platform || 'web'} v=${wa.version || '0'}`);
       } catch {
         // ignore older client quirks
+      }
+
+      if (wa.initData) {
+        validateInitDataOnServer(wa.initData)
+          .then((res) => {
+            setEitaaVerified({
+              verified: Boolean(res.valid),
+              configured: Boolean(res.configured),
+              expired: res.expired,
+              authDate: res.authDate,
+              userId: res.userId,
+              firstName: res.user?.firstName,
+              lastName: res.user?.lastName,
+              languageCode: res.user?.languageCode,
+              allowsWriteToPm: res.user?.allowsWriteToPm,
+              chatType: res.chatType,
+              startParam: res.startParam,
+              reason: res.reason,
+            });
+            if (res.valid) {
+              logEitaaEvent('initDataVerified', `uid=${res.userId ?? ''}`);
+              const verifiedName = [res.user?.firstName, res.user?.lastName]
+                .filter(Boolean)
+                .join(' ')
+                .trim();
+              if (verifiedName) {
+                setState((prev) => {
+                  if (prev.settings.profile?.displayName?.trim()) return prev;
+                  return {
+                    ...prev,
+                    settings: {
+                      ...prev.settings,
+                      profile: {
+                        ...(prev.settings.profile || DEFAULT_USER_PROFILE),
+                        displayName: verifiedName,
+                      },
+                    },
+                  };
+                });
+              }
+            }
+          })
+          .catch(() => {
+            // ignore offline / standalone mode
+          });
       }
 
       const startRaw = getStartParam();
@@ -243,43 +417,63 @@ export default function App() {
         logEitaaEvent('start_param', startRaw);
       }
 
-      const onThemeChanged = () => {
-        const nextScheme = wa.colorScheme === 'dark' ? 'dark' : 'light';
-        logEitaaEvent('themeChanged', nextScheme);
-        setState((prev) => ({...prev, settings: {...prev.settings, theme: nextScheme}}));
+      const handlers = new Map<string, (payload?: unknown) => void>();
+
+      const makeSummary = (payload?: unknown): string => {
+        if (payload == null) return '';
+        if (typeof payload === 'string' || typeof payload === 'number' || typeof payload === 'boolean') {
+          return String(payload).slice(0, 80);
+        }
+        if (typeof payload === 'object') {
+          const obj = payload as Record<string, unknown>;
+          if (typeof obj.button_id === 'string') return `btn=${obj.button_id}`;
+          if (typeof obj.data === 'string') return obj.data.slice(0, 60);
+          if (typeof obj.status === 'string') return `status=${obj.status}`;
+          if ('isStateStable' in obj) {
+            return `h=${Math.round(wa.viewportHeight || 0)} stable=${Boolean(obj.isStateStable)}`;
+          }
+          if ('is_fullscreen' in obj) return `fs=${Boolean(obj.is_fullscreen)}`;
+        }
+        return '';
       };
-      const onViewportChanged = (payload?: unknown) => {
-        const stable =
-          typeof payload === 'object' && payload !== null && 'isStateStable' in payload
-            ? Boolean((payload as {isStateStable?: boolean}).isStateStable)
-            : false;
-        applyEitaaSafeAreaCssVars(wa);
-        logEitaaEvent('viewportChanged', `h=${Math.round(wa.viewportHeight || 0)} stable=${stable}`);
-      };
-      const onSafeAreaChanged = () => {
-        applyEitaaSafeAreaCssVars(wa);
-        logEitaaEvent('safeAreaChanged', `top=${wa.safeAreaInset?.top || 0}`);
-      };
-      const onContentSafeAreaChanged = () => {
-        applyEitaaSafeAreaCssVars(wa);
-        logEitaaEvent('contentSafeAreaChanged', `top=${wa.contentSafeAreaInset?.top || 0}`);
-      };
-      const onActivated = () => logEitaaEvent('activated');
-      const onDeactivated = () => logEitaaEvent('deactivated');
-      const onPopupClosed = (payload?: unknown) => {
-        const btn =
-          typeof payload === 'object' && payload !== null && 'button_id' in payload
-            ? String((payload as {button_id?: string}).button_id || '')
-            : '';
-        logEitaaEvent('popupClosed', btn);
-      };
-      const onQrReceived = (payload?: unknown) => {
-        const data =
-          typeof payload === 'object' && payload !== null && 'data' in payload
-            ? String((payload as {data?: string}).data || '')
-            : '';
-        logEitaaEvent('qrTextReceived', data.slice(0, 60));
-      };
+
+      for (const evtName of EITAA_ALL_EVENTS) {
+        const handler = (payload?: unknown) => {
+          if (evtName === 'themeChanged') {
+            const nextScheme = wa.colorScheme === 'dark' ? 'dark' : 'light';
+            applyEitaaThemeCssVars(wa);
+            logEitaaEvent(evtName, nextScheme);
+            setState((prev) => ({...prev, settings: {...prev.settings, theme: nextScheme}}));
+            return;
+          }
+          if (evtName === 'viewportChanged' || evtName === 'safeAreaChanged' || evtName === 'contentSafeAreaChanged' || evtName === 'fullscreenChanged') {
+            applyEitaaSafeAreaCssVars(wa);
+            logEitaaEvent(evtName, makeSummary(payload) || `top=${wa.safeAreaInset?.top || 0}`);
+            return;
+          }
+          if (evtName === 'qrTextReceived') {
+            const data =
+              typeof payload === 'object' && payload !== null && 'data' in payload
+                ? String((payload as {data?: string}).data || '')
+                : '';
+            logEitaaEvent(evtName, data.slice(0, 60));
+            const qrTarget = resolveStartParamTarget(data);
+            if (qrTarget) {
+              triggerHaptic('success');
+              setSubTarget((prev) => ({tab: qrTarget.tab, sub: qrTarget.sub, nonce: prev.nonce + 1}));
+              setActiveTab(qrTarget.tab);
+            }
+            return;
+          }
+          logEitaaEvent(evtName, makeSummary(payload));
+        };
+        handlers.set(evtName, handler);
+        try {
+          wa.onEvent(evtName, handler);
+        } catch {
+          // ignore unsupported events
+        }
+      }
 
       const onSettingsClick = () => {
         triggerHaptic('select');
@@ -288,30 +482,21 @@ export default function App() {
       };
 
       try {
-        wa.onEvent('themeChanged', onThemeChanged);
-        wa.onEvent('viewportChanged', onViewportChanged);
-        wa.onEvent('safeAreaChanged', onSafeAreaChanged);
-        wa.onEvent('contentSafeAreaChanged', onContentSafeAreaChanged);
-        wa.onEvent('activated', onActivated);
-        wa.onEvent('deactivated', onDeactivated);
-        wa.onEvent('popupClosed', onPopupClosed);
-        wa.onEvent('qrTextReceived', onQrReceived);
         wa.SettingsButton?.show();
         wa.SettingsButton?.onClick(onSettingsClick);
       } catch {
-        // ignore unsupported events
+        // ignore unsupported button
       }
 
       cleanup = () => {
+        for (const [evtName, handler] of handlers.entries()) {
+          try {
+            wa.offEvent(evtName, handler);
+          } catch {
+            // ignore
+          }
+        }
         try {
-          wa.offEvent('themeChanged', onThemeChanged);
-          wa.offEvent('viewportChanged', onViewportChanged);
-          wa.offEvent('safeAreaChanged', onSafeAreaChanged);
-          wa.offEvent('contentSafeAreaChanged', onContentSafeAreaChanged);
-          wa.offEvent('activated', onActivated);
-          wa.offEvent('deactivated', onDeactivated);
-          wa.offEvent('popupClosed', onPopupClosed);
-          wa.offEvent('qrTextReceived', onQrReceived);
           wa.SettingsButton?.offClick(onSettingsClick);
         } catch {
           // ignore
@@ -335,6 +520,83 @@ export default function App() {
       cleanup?.();
     };
   }, []);
+
+  // Auto anti-screenshot protection & closing confirmation on sensitive / writing views inside Eitaa
+  useEffect(() => {
+    if (!isInsideEitaa()) return;
+    const isPrivateView =
+      locked ||
+      (activeTab === 'growth' && (subTarget.sub === 'journal' || subTarget.sub === 'letters')) ||
+      (activeTab === 'manage' && subTarget.sub === 'admin');
+    setEitaaWindowSecure(isPrivateView);
+
+    const shouldConfirmClose =
+      activeTab === 'growth' && (subTarget.sub === 'journal' || subTarget.sub === 'letters' || subTarget.sub === 'cbt');
+    setEitaaClosingConfirmation(shouldConfirmClose);
+  }, [activeTab, locked, subTarget.sub]);
+
+  // Contextual MainButton & SecondaryButton inside Eitaa (yields to manage:eitaa manual controls)
+  useEffect(() => {
+    const wa = getEitaaWebApp();
+    if (!wa || !isInsideEitaa()) return;
+    if (activeTab === 'manage' && subTarget.sub === 'eitaa') return;
+
+    const isDark = state.settings.theme === 'dark';
+    const primaryColor = isDark ? '#78C6B7' : '#14635C';
+    const primaryText = isDark ? '#101716' : '#FFFFFF';
+
+    let onMain: (() => void) | null = null;
+    let onSec: (() => void) | null = null;
+
+    try {
+      if (activeTab === 'today' && !locked && !sosOpen) {
+        onMain = () => {
+          triggerHaptic('light');
+          setSubTarget((prev) => ({tab: 'calm', sub: 'breath', nonce: prev.nonce + 1}));
+          setActiveTab('calm');
+        };
+        wa.MainButton?.setParams({
+          text: 'شروع تنفس آرام',
+          color: primaryColor,
+          text_color: primaryText,
+          is_active: true,
+          is_visible: true,
+        });
+        wa.MainButton?.onClick(onMain);
+        wa.MainButton?.show();
+
+        if (wa.SecondaryButton) {
+          onSec = () => {
+            triggerHaptic('select');
+            setSubTarget((prev) => ({tab: 'companion', sub: 'chat', nonce: prev.nonce + 1}));
+            setActiveTab('companion');
+          };
+          wa.SecondaryButton.setParams({
+            text: 'گفتگو با همدل',
+            position: 'bottom',
+            is_active: true,
+            is_visible: true,
+          });
+          wa.SecondaryButton.onClick(onSec);
+          wa.SecondaryButton.show();
+        }
+      } else {
+        wa.MainButton?.hide();
+        wa.SecondaryButton?.hide();
+      }
+    } catch {
+      // ignore unsupported clients
+    }
+
+    return () => {
+      try {
+        if (onMain) wa.MainButton?.offClick(onMain);
+        if (onSec) wa.SecondaryButton?.offClick(onSec);
+      } catch {
+        // ignore
+      }
+    };
+  }, [activeTab, locked, sosOpen, state.settings.theme, subTarget.sub, eitaaVerified]);
 
   // Sync Eitaa BackButton with current tab / SOS modal (per PublishingRequirements)
   useEffect(() => {
@@ -675,13 +937,40 @@ export default function App() {
     return recent.length > 0 ? `حال‌های اخیر کاربر: ${recent.join('، ')}` : '';
   }, [state.moods, state.settings.shareMoodMemory]);
 
-  const handleLogMood = (mood: MoodId, trigger?: TriggerTag, note?: string) => {
+  const handleLogMood = (
+    mood: MoodId,
+    trigger?: TriggerTag,
+    note?: string,
+    details?: MoodLogDetails,
+  ) => {
+    const nowIso = new Date().toISOString();
+    const occurredAt = details?.createdAt || nowIso;
+    const mergedTriggers =
+      details?.triggers && details.triggers.length > 0
+        ? details.triggers
+        : trigger
+          ? [trigger]
+          : undefined;
     setState((prev) => ({
       ...prev,
       moods: [
-        {id: createId('md'), mood, trigger, note, createdAt: new Date().toISOString()},
+        {
+          id: createId('md'),
+          mood,
+          valence: details?.valence,
+          secondaryMoods: details?.secondaryMoods,
+          intensity: details?.intensity,
+          energy: details?.energy,
+          bodySignals: details?.bodySignals,
+          location: details?.location,
+          trigger: trigger || mergedTriggers?.[0],
+          triggers: mergedTriggers,
+          note,
+          createdAt: occurredAt,
+          loggedAt: details?.loggedAt || nowIso,
+        },
         ...prev.moods,
-      ],
+      ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
       pet: awardPoints(prev, 5),
     }));
   };
@@ -1175,6 +1464,14 @@ export default function App() {
               }))
             }
             onUpdateSettings={handleUpdateSettings}
+            onUpdateFamilyMood={(memberId, mood) =>
+              setState((prev) => ({
+                ...prev,
+                familyMembers: prev.familyMembers.map((m) =>
+                  m.id === memberId ? {...m, mood, updatedAt: new Date().toISOString()} : m,
+                ),
+              }))
+            }
             onPreviewGratitudeReminder={() => setGratitudeBannerMode('preview')}
             onJump={handleJump}
           />
@@ -1227,14 +1524,6 @@ export default function App() {
                 };
               })
             }
-            onUpdateFamilyMood={(memberId, mood) =>
-              setState((prev) => ({
-                ...prev,
-                familyMembers: prev.familyMembers.map((m) =>
-                  m.id === memberId ? {...m, mood, updatedAt: new Date().toISOString()} : m,
-                ),
-              }))
-            }
             onAddEstekhareh={(entry) =>
               setState((prev) => ({
                 ...prev,
@@ -1286,16 +1575,6 @@ export default function App() {
                 ...prev,
                 hafezHistory: [],
               }))
-            }
-            onToggleAnnouncementRead={(id) =>
-              setState((prev) => {
-                const cur = prev.readAnnouncementIds || [];
-                const exists = cur.includes(id);
-                return {
-                  ...prev,
-                  readAnnouncementIds: exists ? cur.filter((x) => x !== id) : [...cur, id],
-                };
-              })
             }
             onJump={handleJump}
           />
@@ -1372,17 +1651,76 @@ export default function App() {
                     ...DEFAULT_USER_PROFILE,
                     ...imported.settings?.profile,
                   },
+                  reminderPrefs: {
+                    ...DEFAULT_REMINDER_PREFS,
+                    ...(imported.settings?.reminderPrefs || {}),
+                    activeDays: Array.isArray(imported.settings?.reminderPrefs?.activeDays)
+                      ? imported.settings!.reminderPrefs!.activeDays
+                      : DEFAULT_REMINDER_PREFS.activeDays,
+                    customReminders: Array.isArray(
+                      imported.settings?.reminderPrefs?.customReminders,
+                    )
+                      ? imported.settings!.reminderPrefs!.customReminders
+                      : [],
+                  },
                 },
               })
             }
             onLockNow={() => setLocked(true)}
             onPreviewGratitudeReminder={() => setGratitudeBannerMode('preview')}
+            onPreviewCalmNotification={(kind, customLabel) => {
+              const prefs = {
+                ...DEFAULT_REMINDER_PREFS,
+                ...(state.settings.reminderPrefs || {}),
+              };
+              const copy = getGentleNotificationCopy(kind, prefs.gentleTone, customLabel);
+              setCalmBanner({kind, title: copy.title, body: copy.body, isPreview: true});
+            }}
+            onToggleAnnouncementRead={(id) =>
+              setState((prev) => {
+                const cur = prev.readAnnouncementIds || [];
+                const exists = cur.includes(id);
+                return {
+                  ...prev,
+                  readAnnouncementIds: exists ? cur.filter((x) => x !== id) : [...cur, id],
+                };
+              })
+            }
             onJump={handleJump}
             syncStatus={vaultSyncStatus}
             onSyncStatusChange={setVaultSyncStatus}
           />
         )}
       </AppShell>
+
+      <CalmingReminderBanner
+        visible={calmBanner !== null}
+        kind={calmBanner?.kind || 'breath'}
+        title={calmBanner?.title || ''}
+        body={calmBanner?.body || ''}
+        snoozeMinutes={state.settings.reminderPrefs?.snoozeMinutes || 15}
+        isPreview={calmBanner?.isPreview}
+        onDismiss={() => setCalmBanner(null)}
+        onSnooze={() => {
+          if (!calmBanner) return;
+          const mins = state.settings.reminderPrefs?.snoozeMinutes || 15;
+          calmSnoozeRef.current = {
+            until: Date.now() + mins * 60_000,
+            kind: calmBanner.kind,
+            title: calmBanner.title,
+            body: calmBanner.body,
+          };
+          setCalmBanner(null);
+        }}
+        onOpenTarget={() => {
+          const kind = calmBanner?.kind;
+          setCalmBanner(null);
+          if (kind === 'breath') handleJump('calm', 'breath');
+          else if (kind === 'sleep') handleJump('calm', 'stories');
+          else if (kind === 'gratitude') handleJump('growth', 'journal');
+          else handleJump('today');
+        }}
+      />
 
       <MiniSoundBar
         volumes={soundVolumes}
@@ -1406,6 +1744,8 @@ export default function App() {
         onClose={() => setSosOpen(false)}
         onCompleteSession={handleCompleteBreath}
       />
+
+      <GlobalVoiceAssistant />
     </>
   );
 }

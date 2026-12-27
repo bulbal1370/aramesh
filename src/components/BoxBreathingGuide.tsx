@@ -125,6 +125,9 @@ export function BoxBreathingGuide({
   const [phaseIdx, setPhaseIdx] = useState(0);
   const [elapsedMsInPhase, setElapsedMsInPhase] = useState(0);
 
+  // Skip holds toggle for users uncomfortable holding breath
+  const [skipHolds, setSkipHolds] = useState(false);
+
   // Settings panel hidden by default for a calm, distraction-free stage
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -138,25 +141,30 @@ export function BoxBreathingGuide({
   const rafRef = useRef<number | null>(null);
   const accumulatedMsRef = useRef<number>(0);
 
+  const activePhases = useMemo(
+    () => (skipHolds ? [BOX_PHASES[0], BOX_PHASES[2]] : BOX_PHASES),
+    [skipHolds],
+  );
+  const safePhaseIdx = phaseIdx % activePhases.length;
   const phaseDurationMs = secondsPerSide * 1000;
-  const currentPhase = BOX_PHASES[phaseIdx];
+  const currentPhase = activePhases[safePhaseIdx];
   const secondsLeftInPhase = Math.max(
     1,
     Math.ceil((phaseDurationMs - elapsedMsInPhase) / 1000),
   );
 
   const overallSideProgress = Math.min(1, elapsedMsInPhase / phaseDurationMs);
-  const perimeterProgress = (phaseIdx + overallSideProgress) / 4;
+  const perimeterProgress = (safePhaseIdx + overallSideProgress) / activePhases.length;
   const dashOffset = TOTAL_PERIMETER * (1 - perimeterProgress);
   const orbPos = useMemo(
     () => getPointOnRoundedSquare(perimeterProgress),
     [perimeterProgress],
   );
 
-  const totalExerciseSeconds = secondsPerSide * 4 * totalCycles;
+  const totalExerciseSeconds = secondsPerSide * activePhases.length * totalCycles;
   const elapsedExerciseSeconds =
-    (currentCycle - 1) * secondsPerSide * 4 +
-    phaseIdx * secondsPerSide +
+    (currentCycle - 1) * secondsPerSide * activePhases.length +
+    safePhaseIdx * secondsPerSide +
     Math.floor(elapsedMsInPhase / 1000);
   const remainingTotalSeconds = finished
     ? 0
@@ -204,8 +212,8 @@ export function BoxBreathingGuide({
         accumulatedMsRef.current = 0;
         setElapsedMsInPhase(0);
         triggerHaptic('light');
-        if (phaseIdx < 3) {
-          setPhaseIdx((p) => p + 1);
+        if (safePhaseIdx < activePhases.length - 1) {
+          setPhaseIdx(safePhaseIdx + 1);
         } else if (currentCycle < totalCycles) {
           setPhaseIdx(0);
           setCurrentCycle((c) => c + 1);
@@ -237,7 +245,8 @@ export function BoxBreathingGuide({
   }, [
     running,
     finished,
-    phaseIdx,
+    safePhaseIdx,
+    activePhases.length,
     currentCycle,
     totalCycles,
     phaseDurationMs,
@@ -417,6 +426,31 @@ export function BoxBreathingGuide({
             </div>
           </div>
 
+          <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-[#E4DACA] dark:border-[#2A3B37]">
+            <div>
+              <p className="text-xs font-bold text-[#221F1A] dark:text-[#F4EFE6]">حذف مکث‌ها</p>
+              <p className="text-[11px] text-[#7A6F61] dark:text-[#8B9992]">
+                اگر نگه‌داشتن نفس اذیتت می‌کند، فقط دم و بازدم انجام بده
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={running}
+              onClick={() => {
+                setSkipHolds((v) => !v);
+                handleReset();
+              }}
+              aria-pressed={skipHolds}
+              className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-45 ${
+                skipHolds
+                  ? 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716]'
+                  : 'bg-[#FFFDF9] dark:bg-[#182220] text-[#5C5347] dark:text-[#B6C2BC]'
+              }`}
+            >
+              {skipHolds ? 'مکث‌ها حذف شد' : 'فعال (با مکث)'}
+            </button>
+          </div>
+
           <p className="text-[11px] text-[#7A6F61] dark:text-[#8B9992]">
             صوت راهنما: {voiceGuideEnabled ? 'روشن' : 'خاموش'} · زنگ تغییر مرحله:{' '}
             {chimeGuideEnabled ? 'روشن' : 'خاموش'}
@@ -517,10 +551,10 @@ export function BoxBreathingGuide({
         </div>
       </div>
 
-      {/* Compact 4-Phase Progress Indicator */}
-      <div className="grid grid-cols-4 gap-1.5 w-full max-w-xs sm:max-w-sm">
-        {BOX_PHASES.map((phase, idx) => {
-          const active = running && !finished && phaseIdx === idx;
+      {/* Compact Phase Progress Indicator */}
+      <div className={`grid ${skipHolds ? 'grid-cols-2' : 'grid-cols-4'} gap-1.5 w-full max-w-xs sm:max-w-sm`}>
+        {activePhases.map((phase, idx) => {
+          const active = running && !finished && safePhaseIdx === idx;
           return (
             <div
               key={phase.key}
@@ -535,6 +569,19 @@ export function BoxBreathingGuide({
           );
         })}
       </div>
+
+      {/* Quick one-tap Skip Holds pill-free toggle */}
+      <button
+        type="button"
+        disabled={running}
+        onClick={() => {
+          setSkipHolds((v) => !v);
+          handleReset();
+        }}
+        className="mt-2.5 text-[11px] font-semibold text-[#14635C] dark:text-[#78C6B7] underline-offset-4 hover:underline cursor-pointer disabled:opacity-45"
+      >
+        {skipHolds ? 'بازگشت به ریتم کامل با مکث (۴-۴-۴-۴)' : 'نگه‌داشتن نفس اذیتت می‌کند؟ حذف مکث‌ها'}
+      </button>
 
       {/* One-line serene instruction */}
       <p className="text-xs sm:text-sm text-[#5C5347] dark:text-[#B6C2BC] text-center max-w-sm mt-3 leading-relaxed">

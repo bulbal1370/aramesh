@@ -13,6 +13,7 @@ import {
   Phone,
   QrCode,
   RotateCcw,
+  Send,
   Share2,
   ShieldCheck,
   Smartphone,
@@ -30,7 +31,9 @@ import {
   logEitaaEvent,
   openEitaaDeepLink,
   openExternalLink,
+  readEitaaClipboard,
   readEitaaEventLog,
+  sendEitaaWebAppData,
   sendEitaaWelcomeMessage,
   shareInEitaa,
   showNativeAlert,
@@ -41,6 +44,7 @@ import {
   validateInitDataOnServer,
   verifyHashOnServer,
   type EitaaEventLogItem,
+  type EitaaVerifiedIdentity,
 } from '../lib/eitaaSdk';
 import {toPersianDigits} from '../lib/storage';
 
@@ -59,6 +63,7 @@ export function EitaaHubPanel({isDark, onShowToast}: EitaaHubPanelProps) {
 
   // Server validation states
   const [serverTokenConfigured, setServerTokenConfigured] = useState<boolean | null>(null);
+  const [verifiedIdentity, setVerifiedIdentity] = useState<EitaaVerifiedIdentity | null>(null);
   const [validationMsg, setValidationMsg] = useState('');
   const [verifyMsg, setVerifyMsg] = useState('');
   const [welcomeMsg, setWelcomeMsg] = useState('');
@@ -105,6 +110,11 @@ export function EitaaHubPanel({isDark, onShowToast}: EitaaHubPanelProps) {
   const [floatBtnLabel, setFloatBtnLabel] = useState('شروع آرامش');
   const [copiedLink, setCopiedLink] = useState(false);
   const [qrResult, setQrResult] = useState('');
+  const [clipboardText, setClipboardText] = useState('');
+  const [sendDataPayload, setSendDataPayload] = useState(
+    '{"type":"aramesh_checkin","mood":"آرام","note":"تمرین تنفس انجام شد"}',
+  );
+  const [sendDataResult, setSendDataResult] = useState('');
   const [events, setEvents] = useState<EitaaEventLogItem[]>(() => readEitaaEventLog());
 
   const wa = getEitaaWebApp();
@@ -209,10 +219,26 @@ export function EitaaHubPanel({isDark, onShowToast}: EitaaHubPanelProps) {
       return;
     }
     const res = await validateInitDataOnServer(raw);
+    setVerifiedIdentity({
+      verified: Boolean(res.valid),
+      configured: Boolean(res.configured),
+      expired: res.expired,
+      authDate: res.authDate,
+      userId: res.userId,
+      firstName: res.user?.firstName,
+      lastName: res.user?.lastName,
+      languageCode: res.user?.languageCode,
+      allowsWriteToPm: res.user?.allowsWriteToPm,
+      chatType: res.chatType,
+      startParam: res.startParam,
+      reason: res.reason,
+    });
     if (!res.configured) {
       setValidationMsg('توکن EITAA_BOT_TOKEN هنوز روی سرور تنظیم نشده است.');
     } else if (res.valid) {
-      setValidationMsg('امضای initData با HMAC-SHA256 سمت سرور تأیید شد.');
+      setValidationMsg(
+        `امضای initData با HMAC-SHA256 سمت سرور تأیید شد${res.user?.firstName ? ` (${res.user.firstName})` : ''}.`,
+      );
       triggerHaptic('success');
     } else {
       setValidationMsg(`تأیید نشد (${res.reason || 'نامعتبر'}).`);
@@ -323,6 +349,14 @@ export function EitaaHubPanel({isDark, onShowToast}: EitaaHubPanelProps) {
   ];
 
   const versionOk = wa?.isVersionAtLeast ? wa.isVersionAtLeast(minVersionCheck) : false;
+  const sendDataBytes = new TextEncoder().encode(sendDataPayload).length;
+  const publishChecks = [
+    {label: 'سازگار با iframe وب ایتا (DisplayOnWeb)', ok: true},
+    {label: 'ورود بدون اجبار به شماره تلفن', ok: true},
+    {label: 'دکمه بازگشت و تنظیمات خودکار', ok: true},
+    {label: 'نشانگر ناحیه امن (SafeArea CSS)', ok: true},
+    {label: 'اصالت‌سنجی initData در سرور', ok: Boolean(verifiedIdentity?.verified || serverTokenConfigured)},
+  ];
 
   return (
     <div className="space-y-5">
@@ -432,6 +466,39 @@ export function EitaaHubPanel({isDark, onShowToast}: EitaaHubPanelProps) {
                 {welcomeMsg && <p>{welcomeMsg}</p>}
               </div>
             )}
+
+            {verifiedIdentity?.verified && (
+              <div className="rounded-2xl bg-[#E2F1EE] dark:bg-[#1B332E] text-[#14635C] dark:text-[#78C6B7] p-3 text-xs space-y-1">
+                <p className="font-bold">هویت تأییدشده توسط سرور (HMAC-SHA256)</p>
+                <p>
+                  {verifiedIdentity.firstName || 'کاربر'} {verifiedIdentity.lastName || ''} · شناسه{' '}
+                  {verifiedIdentity.userId ? toPersianDigits(verifiedIdentity.userId) : '—'} · نوع گفتگو:{' '}
+                  {verifiedIdentity.chatType || 'مستقیم'}
+                </p>
+              </div>
+            )}
+
+            {/* Publishing Requirements & DisplayOnWeb checklist */}
+            <div className="pt-2 border-t border-[var(--border)] space-y-2">
+              <p className="text-xs font-bold">چک‌لیست انتشار ایتا و نمایش در وب (DisplayOnWeb)</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                {publishChecks.map((item) => (
+                  <div
+                    key={item.label}
+                    className="flex items-center gap-2 p-2.5 rounded-xl bg-[#F4F6F4] dark:bg-[#1B2925]"
+                  >
+                    <Check
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        item.ok ? 'text-[#14635C] dark:text-[#78C6B7]' : 'text-[var(--ink-muted)]'
+                      }`}
+                    />
+                    <span className={item.ok ? 'text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)]'}>
+                      {item.label}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
 
           {/* Security, Permissions & Biometrics */}
@@ -619,6 +686,7 @@ export function EitaaHubPanel({isDark, onShowToast}: EitaaHubPanelProps) {
                 {k: 'ارتفاع فعلی', v: `${Math.round(wa?.viewportHeight || (typeof window !== 'undefined' ? window.innerHeight : 0))}px`},
                 {k: 'ارتفاع پایدار', v: `${Math.round(wa?.viewportStableHeight || (typeof window !== 'undefined' ? window.innerHeight : 0))}px`},
                 {k: 'گسترش‌یافته', v: wa?.isExpanded ? 'بله' : 'عادی'},
+                {k: 'وضعیت فعال (isActive)', v: wa?.isActive === false ? 'پس‌زمینه' : 'فعال'},
                 {k: 'قفل چرخش', v: wa?.isOrientationLocked ? 'بله' : 'خیر'},
                 {k: 'سوایپ عمودی', v: wa?.isVerticalSwipesEnabled === false ? 'غیرفعال' : 'فعال'},
                 {k: 'حالت صدا', v: wa?.isSpeakerOn === false ? 'گوشی' : 'بلندگو'},
@@ -1099,8 +1167,76 @@ export function EitaaHubPanel({isDark, onShowToast}: EitaaHubPanelProps) {
                   <QrCode className="h-3.5 w-3.5" />
                   اسکن QR
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    readEitaaClipboard((text, source) => {
+                      if (!text) {
+                        onShowToast('کلیپ‌بورد خالی است یا اجازه خواندن داده نشد.');
+                        return;
+                      }
+                      setClipboardText(text);
+                      pushAndShow('readTextFromClipboard', source, 'متن از کلیپ‌بورد خوانده شد.');
+                    });
+                  }}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-[#F4F6F4] dark:bg-[#1B2925] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  خواندن کلیپ‌بورد
+                </button>
               </div>
               {qrResult && <p className="text-xs font-mono bg-[#F4F6F4] dark:bg-[#1B2925] p-2.5 rounded-xl break-all">{qrResult}</p>}
+              {clipboardText && (
+                <div className="text-xs bg-[#F4F6F4] dark:bg-[#1B2925] p-2.5 rounded-xl break-words">
+                  <span className="block text-[10px] text-[var(--ink-muted)] mb-1">متن خوانده‌شده از کلیپ‌بورد:</span>
+                  {clipboardText}
+                </div>
+              )}
+            </div>
+
+            {/* SendData (max 4096 bytes) */}
+            <div className="sanctuary-surface rounded-3xl p-5 sm:p-6 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm sm:text-base font-bold">ارسال داده به ایتا (sendData)</h3>
+                <span
+                  className={`text-[11px] tabular-nums font-semibold ${
+                    sendDataBytes > 4096 ? 'text-[#9E473C]' : 'text-[var(--ink-muted)]'
+                  }`}
+                >
+                  {toPersianDigits(sendDataBytes)} / ۴۰۹۶ بایت
+                </span>
+              </div>
+              <textarea
+                rows={2}
+                value={sendDataPayload}
+                onChange={(e) => setSendDataPayload(e.target.value)}
+                dir="ltr"
+                className="w-full rounded-xl border border-[var(--border)] bg-[#F4F6F4] dark:bg-[#0C1311] p-2.5 text-xs font-mono"
+              />
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={sendDataBytes === 0 || sendDataBytes > 4096}
+                  onClick={() => {
+                    const res = sendEitaaWebAppData(sendDataPayload);
+                    if (res.sent) {
+                      setSendDataResult(`با موفقیت ارسال شد (${toPersianDigits(res.bytes)} بایت).`);
+                    } else if (res.reason === 'too_large') {
+                      setSendDataResult('حجم داده از ۴۰۹۶ بایت بیشتر است.');
+                    } else if (res.reason === 'not_in_eitaa') {
+                      setSendDataResult('ارسال sendData فقط هنگام باز شدن برنامک داخل ایتا فعال می‌شود.');
+                    } else {
+                      setSendDataResult('امکان ارسال وجود نداشت.');
+                    }
+                    refreshEvents();
+                  }}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#0C1311] text-xs font-bold cursor-pointer disabled:opacity-45 inline-flex items-center gap-1.5"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  ارسال داده (sendData)
+                </button>
+              </div>
+              {sendDataResult && <p className="text-[11px] text-[var(--ink-muted)]">{sendDataResult}</p>}
             </div>
 
             {/* Links, Download & ShareText */}
@@ -1203,7 +1339,7 @@ export function EitaaHubPanel({isDark, onShowToast}: EitaaHubPanelProps) {
                 >
                   <option value="games">بازی‌های آرامش (games)</option>
                   <option value="breath">تنفس (breath)</option>
-                  <option value="companion">همراه همدل (chat)</option>
+                  <option value="companion">همدل هوشمند (chat)</option>
                   <option value="mood">دماسنج حال (mood)</option>
                   <option value="worry">صندوقچه نگرانی (worry)</option>
                   <option value="experts">روان‌شناسان (experts)</option>

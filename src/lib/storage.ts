@@ -101,6 +101,22 @@ export const DEFAULT_USER_PROFILE = {
   lastSyncedAt: '',
 };
 
+export const DEFAULT_REMINDER_PREFS = {
+  quietHoursEnabled: true,
+  quietHoursStart: '22:30',
+  quietHoursEnd: '07:30',
+  activeDays: [0, 1, 2, 3, 4, 5, 6],
+  deliveryChannel: 'both' as const,
+  gentleTone: 'warm' as const,
+  chimeSound: 'soft-bell' as const,
+  snoozeMinutes: 15 as const,
+  sleepPrepEnabled: false,
+  sleepPrepTime: '22:00',
+  waterPauseEnabled: false,
+  waterPauseIntervalHours: 2 as const,
+  customReminders: [],
+};
+
 export const DEFAULT_APP_STATE: AppState = {
   moods: [],
   sleep: [],
@@ -185,6 +201,7 @@ export const DEFAULT_APP_STATE: AppState = {
     medicationTakenDate: '',
     companionPrefs: DEFAULT_COMPANION_PREFS,
     profile: DEFAULT_USER_PROFILE,
+    reminderPrefs: DEFAULT_REMINDER_PREFS,
     modules: {
       culture: true,
       pet: true,
@@ -229,6 +246,16 @@ export function loadAppState(): AppState {
         profile: {
           ...DEFAULT_USER_PROFILE,
           ...(parsed.settings?.profile || {}),
+        },
+        reminderPrefs: {
+          ...DEFAULT_REMINDER_PREFS,
+          ...(parsed.settings?.reminderPrefs || {}),
+          activeDays: Array.isArray(parsed.settings?.reminderPrefs?.activeDays)
+            ? parsed.settings!.reminderPrefs!.activeDays
+            : DEFAULT_REMINDER_PREFS.activeDays,
+          customReminders: Array.isArray(parsed.settings?.reminderPrefs?.customReminders)
+            ? parsed.settings!.reminderPrefs!.customReminders
+            : [],
         },
         modules: {
           ...DEFAULT_APP_STATE.settings.modules,

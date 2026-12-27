@@ -16,13 +16,16 @@ import {
   Upload,
   UserRound,
 } from 'lucide-react';
+import type {CalmingNotificationKind} from '../lib/calmChime';
+import {showNativeConfirm} from '../lib/eitaaSdk';
 import {downloadJsonFile, toPersianDigits} from '../lib/storage';
 import {AdminAuthGate} from './AdminAuthGate';
 import {AdminDashboardPanel} from './AdminDashboardPanel';
+import {AdvancedRemindersPanel} from './AdvancedRemindersPanel';
 import {EitaaHubPanel} from './EitaaHubPanel';
-import {GratitudeReminderCard} from './GratitudeReminderCard';
 import {PWAInstallButton} from './OfflineBannerAndInstall';
 import {RelatedSectionsBar} from './RelatedSectionsBar';
+import {SanctuaryMessagesPanel} from './SanctuaryMessagesPanel';
 import {UserProfileSettingsPanel} from './UserProfileSettingsPanel';
 import type {
   AppSettings,
@@ -52,6 +55,8 @@ interface ManageViewProps {
   onImportState: (imported: AppState) => void;
   onLockNow: () => void;
   onPreviewGratitudeReminder: () => void;
+  onPreviewCalmNotification?: (kind: CalmingNotificationKind, customLabel?: string) => void;
+  onToggleAnnouncementRead: (id: string) => void;
   onJump: (tab: NavTab, subTab?: string, preset?: string) => void;
   syncStatus?: 'idle' | 'saving' | 'saved' | 'error';
   onSyncStatusChange?: (status: 'idle' | 'saving' | 'saved' | 'error') => void;
@@ -112,11 +117,13 @@ export function ManageView({
   onImportState,
   onLockNow,
   onPreviewGratitudeReminder,
+  onPreviewCalmNotification = () => {},
+  onToggleAnnouncementRead,
   onJump,
   syncStatus = 'idle',
   onSyncStatusChange = () => {},
 }: ManageViewProps) {
-  const validTabs = ['profile', 'admin', 'reminders', 'modules', 'ai', 'eitaa', 'content', 'data'] as const;
+  const validTabs = ['profile', 'admin', 'reminders', 'modules', 'ai', 'eitaa', 'content', 'messages', 'data'] as const;
   type TabId = (typeof validTabs)[number];
   const [subTab, setSubTab] = useState<TabId>(
     validTabs.includes(initialSubTab as TabId) ? (initialSubTab as TabId) : 'profile',
@@ -193,11 +200,11 @@ export function ManageView({
   };
 
   const moduleList: Array<{key: keyof ModuleVisibility; title: string; desc: string}> = [
-    {key: 'culture', title: 'بخش نوای دل', desc: 'استخاره، فال حافظ، جملات مثبت و خاطرات صوتی'},
+    {key: 'culture', title: 'بخش نوای دل', desc: 'استخاره با قرآن، فال حافظ و جملات آرام‌بخش'},
     {key: 'stories', title: 'داستان‌های شب', desc: 'نمایش در بخش آرامش'},
-    {key: 'experts', title: 'بخش مشاوره و روابط', desc: 'نمایش در بخش خودشناسی'},
-    {key: 'family', title: 'حال اعضای خانواده', desc: 'پیگیری آرام حال نزدیکان'},
-    {key: 'konkoor', title: 'برنامه ویژه کنکور و والدین', desc: 'نمایش مسیر امتحان و نکات والدین'},
+    {key: 'experts', title: 'بخش مشاوره و روابط', desc: 'نمایش در آینه‌ی درون'},
+    {key: 'family', title: 'حال اعضای خانواده', desc: 'نمایش در بخش آینه‌ی درون ← خانواده و خاطره'},
+    {key: 'konkoor', title: 'برنامه ویژه کنکور و والدین', desc: 'نمایش در آینه‌ی درون ← برنامه و مهارت'},
     {key: 'medicationReminder', title: 'یادآور دارو / عادت', desc: 'ردیف روزانه در بخش حالِ من'},
   ];
 
@@ -208,6 +215,7 @@ export function ManageView({
     {id: 'ai', label: 'هوش مصنوعی', desc: 'اتصال و حافظه همراه', icon: Cpu},
     {id: 'eitaa', label: 'ایتا و دستگاه', desc: 'سنسور و اثر انگشت', icon: Smartphone},
     {id: 'content', label: 'محتوای شخصی', desc: 'خانواده و رزروها', icon: FolderHeart},
+    {id: 'messages', label: 'پیام‌ها', desc: 'اطلاعیه‌های آرامش', icon: Bell},
     {id: 'data', label: 'داده‌ها و بکاپ', desc: 'دانلود و پاک‌سازی', icon: Database},
   ];
   const isAdminDashboard = subTab === 'admin';
@@ -232,7 +240,9 @@ export function ManageView({
                         ? 'داشبورد کاربر · ایتا و دستگاه'
                         : subTab === 'content'
                           ? 'داشبورد کاربر · محتوای شخصی'
-                          : 'داشبورد کاربر · داده‌ها و پشتیبان‌گیری'}
+                          : subTab === 'messages'
+                            ? 'داشبورد کاربر · پیام‌های آرامش'
+                            : 'داشبورد کاربر · داده‌ها و پشتیبان‌گیری'}
           </h1>
           <p className="hidden sm:block text-xs text-[#7A6F61] dark:text-[#8B9992] mt-1 leading-relaxed">
             {isAdminDashboard
@@ -323,6 +333,7 @@ export function ManageView({
           onClearSection={onClearSection}
           onLockNow={onLockNow}
           onPreviewGratitudeReminder={onPreviewGratitudeReminder}
+          onPreviewCalmNotification={onPreviewCalmNotification}
           onShowToast={showToast}
           onSyncStatusChange={onSyncStatusChange}
           onOpenAdminDashboard={() => setSubTab('admin')}
@@ -540,7 +551,7 @@ export function ManageView({
                 جملات مثبت شخصی ({toPersianDigits(state.customAffirmations.length)})
               </h2>
               {state.customAffirmations.length === 0 ? (
-                <p className="text-xs text-[#6E7D79]">از بخش «الهام ← جملات و نکات» جمله اضافه کنید.</p>
+                <p className="text-xs text-[#6E7D79]">از بخش «نوای دل ← جملات آرام‌بخش» جمله اضافه کنید.</p>
               ) : (
                 state.customAffirmations.map((a) => (
                   <div key={a.id} className="flex items-center justify-between gap-2 p-3 rounded-xl bg-[#F4F6F4] dark:bg-[#1B2925] text-xs">
@@ -581,6 +592,13 @@ export function ManageView({
             )}
           </div>
         </div>
+      )}
+
+      {subTab === 'messages' && (
+        <SanctuaryMessagesPanel
+          readAnnouncementIds={state.readAnnouncementIds || []}
+          onToggleAnnouncementRead={onToggleAnnouncementRead}
+        />
       )}
 
       {subTab === 'ai' && (
@@ -672,74 +690,16 @@ export function ManageView({
         </div>
       )}
 
-      {/* DEDICATED REMINDERS TAB (strictly separated from AI settings) */}
+      {/* DEDICATED REMINDERS TAB (reuses AdvancedRemindersPanel) */}
       {subTab === 'reminders' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Smart Daily Gratitude Reminder */}
-          <div className="lg:col-span-6">
-            <GratitudeReminderCard
-              settings={state.settings}
-              gratitudeEntries={state.gratitude}
-              onUpdateSettings={onUpdateSettings}
-              onTestInAppBanner={onPreviewGratitudeReminder}
-            />
-          </div>
-
-          {/* Other Independent Daily Reminders */}
-          <div className="lg:col-span-6 sanctuary-surface rounded-3xl p-6 space-y-4">
-            <div className="flex items-center gap-2">
-              <Bell className="h-4 w-4 text-[#9E6A1C] dark:text-[#E3BE7A]" />
-              <h2 className="text-base font-bold">سایر یادآورهای روزانه</h2>
-            </div>
-
-            <div className="space-y-2 pb-3 border-b border-[#DFE6E1] dark:border-[#23332F]">
-              <ToggleRow
-                title="یادآور ثبت حال صبحگاهی"
-                checked={state.settings.morningReminderEnabled}
-                onChange={() =>
-                  onUpdateSettings({
-                    morningReminderEnabled: !state.settings.morningReminderEnabled,
-                  })
-                }
-              />
-              <input
-                type="time"
-                value={state.settings.morningReminderTime}
-                onChange={(e) => onUpdateSettings({morningReminderTime: e.target.value})}
-                className="min-h-[40px] rounded-xl border border-[#DFE6E1] dark:border-[#23332F] bg-[#F4F6F4] dark:bg-[#0C1311] px-3 text-sm tabular-nums"
-              />
-            </div>
-
-            <div className="space-y-2 pb-3 border-b border-[#DFE6E1] dark:border-[#23332F]">
-              <p className="text-xs font-semibold text-[#52605C]">برچسب و ساعت دارو / عادت روزانه</p>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={state.settings.medicationLabel}
-                  onChange={(e) => onUpdateSettings({medicationLabel: e.target.value})}
-                  className="flex-1 min-h-[42px] rounded-xl border border-[#DFE6E1] dark:border-[#23332F] bg-[#F4F6F4] dark:bg-[#0C1311] px-3 text-sm"
-                />
-                <input
-                  type="time"
-                  value={state.settings.medicationTime}
-                  onChange={(e) => onUpdateSettings({medicationTime: e.target.value})}
-                  className="min-h-[42px] rounded-xl border border-[#DFE6E1] dark:border-[#23332F] bg-[#F4F6F4] dark:bg-[#0C1311] px-3 text-sm tabular-nums"
-                />
-              </div>
-            </div>
-
-            <ToggleRow
-              title="یادآور تنفس کوتاه در طول روز"
-              description={`هر ${toPersianDigits(state.settings.breathIntervalHours)} ساعت`}
-              checked={state.settings.breathReminderEnabled}
-              onChange={() =>
-                onUpdateSettings({
-                  breathReminderEnabled: !state.settings.breathReminderEnabled,
-                })
-              }
-            />
-          </div>
-        </div>
+        <AdvancedRemindersPanel
+          settings={state.settings}
+          gratitudeEntries={state.gratitude}
+          onUpdateSettings={onUpdateSettings}
+          onPreviewGratitudeReminder={onPreviewGratitudeReminder}
+          onPreviewCalmNotification={onPreviewCalmNotification}
+          onShowToast={showToast}
+        />
       )}
 
       {subTab === 'data' && (
@@ -813,7 +773,19 @@ export function ManageView({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setConfirmClear(item.id)}
+                  onClick={() => {
+                    const msg =
+                      item.id === 'all'
+                        ? 'آیا مطمئن هستید که می‌خواهید تمام اطلاعات و تنظیمات آرامش به حالت اولیه برگردد؟'
+                        : 'این بخش پاک می‌شود و قابل برگشت نخواهد بود. ادامه می‌دهید؟';
+                    const shown = showNativeConfirm(msg, (confirmed) => {
+                      if (confirmed) {
+                        onClearSection(item.id);
+                        showToast('پاک‌سازی انجام شد.');
+                      }
+                    });
+                    if (!shown) setConfirmClear(item.id);
+                  }}
                   className={`w-full min-h-[44px] px-4 rounded-xl text-right text-xs font-semibold cursor-pointer border transition-colors ${
                     item.id === 'all'
                       ? 'bg-[#F6E8E5] dark:bg-[#311F1C] text-[#9E473C] dark:text-[#E1988E] border-[#9E473C]/30'

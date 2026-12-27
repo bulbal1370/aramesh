@@ -12,7 +12,7 @@ import {
   SEVEN_DAY_PLANS,
 } from '../data/content';
 import {getTodayKey, toPersianDigits} from '../lib/storage';
-import type {AppState, BrainDumpEntry, LifePathId, MoodEntry, MoodId, NavTab, TriggerTag} from '../types';
+import type {AppState, BrainDumpEntry, LifePathId, MoodEntry, MoodId, MoodLogDetails, NavTab, TriggerTag} from '../types';
 import {AppDirectoryGrid} from './AppDirectoryGrid';
 import {AppFeatureSlider} from './AppFeatureSlider';
 import {DailyRoutines} from './DailyRoutines';
@@ -24,8 +24,8 @@ import {SeasonalChallengeCard} from './SeasonalChallengeCard';
 
 interface TodayViewProps {
   state: AppState;
-  onLogMood: (mood: MoodId, trigger?: TriggerTag, note?: string) => void;
-  onUpdateMood: (id: string, patch: Partial<Pick<MoodEntry, 'mood' | 'trigger' | 'note'>>) => void;
+  onLogMood: (mood: MoodId, trigger?: TriggerTag, note?: string, details?: MoodLogDetails) => void;
+  onUpdateMood: (id: string, patch: Partial<Omit<MoodEntry, 'id'>>) => void;
   onDeleteMood: (id: string) => void;
   onOpenSos: (view: 'sos' | 'winddown') => void;
   rainActive: boolean;
@@ -77,10 +77,19 @@ export function TodayView({
 
   return (
     <div className="space-y-5 sm:space-y-7 animate-enter">
-      {/* 1. Full-Capability Soothing Hero Slider with Catchy Practical Slogans */}
+      {/* 1. Photorealistic Iranian Sanctuary Hero Slider */}
       <AppFeatureSlider onJump={onJump} />
 
-      {/* 2. Redesigned Independent Mood Check-in + Full CRUD Management */}
+      {/* Quiet privacy & complement notice */}
+      <p className="text-[11px] sm:text-xs text-[var(--ink-muted)] text-center sm:text-right px-1">
+        خصوصی و محفوظ روی دستگاه تو
+        <span aria-hidden="true" className="mx-2 opacity-45">·</span>
+        مکمل آرامش روزانه، نه جایگزین درمان
+        <span aria-hidden="true" className="mx-2 opacity-45">·</span>
+        اورژانس و کمک فوری: ۱۱۵ · ۱۲۳ · ۱۴۸۰
+      </p>
+
+      {/* 2. Progressive 3-Step Mood Check-in + Exact Timestamp Log */}
       <MoodCheckinCard
         moods={state.moods}
         hidePrivateNotes={state.settings.hidePrivateNotes}
@@ -90,16 +99,7 @@ export function TodayView({
         onJump={onJump}
       />
 
-      <RelatedSectionsBar
-        sectionKey="today:mood"
-        title="پیشنهاد مرتبط با حالِ من"
-        onJump={onJump}
-        showCulture={state.settings.modules.culture}
-        showExperts={state.settings.modules.experts}
-        showStories={state.settings.modules.stories}
-      />
-
-      {/* 3. Clean 6-Category Complete App Directory (EVERY feature organized & 1-tap reachable!) */}
+      {/* 3. Complete 6-Category Photorealistic App Showcase */}
       <AppDirectoryGrid
         showCulture={state.settings.modules.culture}
         showExperts={state.settings.modules.experts}

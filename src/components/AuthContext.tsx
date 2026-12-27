@@ -6,7 +6,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import {auth} from '../lib/firebase';
+import {auth, isOfflineError} from '../lib/firebase';
 import {
   checkUserIsAdmin,
   fetchCloudUserProfile,
@@ -15,6 +15,26 @@ import {
   updateOwnCloudProfile,
   type CloudUserRecord,
 } from '../lib/userDirectory';
+
+function buildFallbackProfile(
+  firebaseUser: User,
+  storagePreference: 'local' | 'server',
+): CloudUserRecord {
+  const nowIso = new Date().toISOString();
+  const email = firebaseUser.email || '';
+  return {
+    uid: firebaseUser.uid,
+    displayName: firebaseUser.displayName || email.split('@')[0] || 'کاربر آرامش',
+    email,
+    photoURL: firebaseUser.photoURL || undefined,
+    role: isBootstrapAdminEmail(email, firebaseUser.emailVerified) ? 'admin' : 'user',
+    status: 'active',
+    storagePreference,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    lastLoginAt: nowIso,
+  };
+}
 
 interface AuthContextValue {
   user: User | null;
@@ -41,6 +61,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
   const [authReady, setAuthReady] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [needsCloudRetry, setNeedsCloudRetry] = useState(false);
 
   const hydrateUser = useCallback(
     async (firebaseUser: User | null, storagePreference: 'local' | 'server' = 'local') => {
@@ -48,6 +69,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
         setUser(null);
         setProfile(null);
         setIsAdmin(false);
+        setNeedsCloudRetry(false);
         return;
       }
       setUser(firebaseUser);
@@ -59,9 +81,18 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
         setProfile(syncedProfile);
         setIsAdmin(adminFlag && syncedProfile.status !== 'suspended');
         setAuthError(null);
+        setNeedsCloudRetry(false);
       } catch (err) {
+        const bootstrap = isBootstrapAdminEmail(firebaseUser.email, firebaseUser.emailVerified);
+        if (isOfflineError(err)) {
+          setProfile((prev) => prev || buildFallbackProfile(firebaseUser, storagePreference));
+          setIsAdmin(bootstrap);
+          setAuthError(null);
+          setNeedsCloudRetry(true);
+          return;
+        }
         console.error('Failed to hydrate signed-in user:', err);
-        setIsAdmin(isBootstrapAdminEmail(firebaseUser.email, firebaseUser.emailVerified));
+        setIsAdmin(bootstrap);
         setAuthError('دریافت اطلاعات حساب انجام نشد. لطفاً دوباره تلاش کنید.');
       }
     },
@@ -75,6 +106,17 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
     });
     return unsubscribe;
   }, [hydrateUser]);
+
+  useEffect(() => {
+    if (!needsCloudRetry) return;
+    const onOnline = () => {
+      if (auth.currentUser) {
+        void hydrateUser(auth.currentUser);
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [needsCloudRetry, hydrateUser]);
 
   const signInWithGoogle = useCallback(
     async (storagePreference: 'local' | 'server' = 'local'): Promise<boolean> => {

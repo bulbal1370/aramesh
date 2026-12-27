@@ -19,6 +19,7 @@ import {
   CreditCard,
   Download,
   Edit3,
+  KeyRound,
   LayoutGrid,
   LogOut,
   MessageCircleHeart,
@@ -28,6 +29,7 @@ import {
   ShieldCheck,
   Trash2,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import {
@@ -62,8 +64,10 @@ import {
   toPersianDigits,
 } from '../lib/storage';
 import {getMoodColorHex, getMoodLabel} from '../lib/moodStore';
+import {changeOwnAdminPassword} from '../lib/adminAuthClient';
 import {AdminUsersPanel} from './AdminUsersPanel';
-import {useAuth} from './AuthContext';
+import {AdminVideoClipsPanel} from './AdminVideoClipsPanel';
+import {useAdminAuth} from './AdminAuthContext';
 import type {
   AppState,
   BookingRequest,
@@ -81,7 +85,7 @@ interface AdminDashboardPanelProps {
   onShowToast: (msg: string) => void;
 }
 
-type AdminSection = 'users' | 'overview' | 'consultants' | 'companion' | 'bookings' | 'health';
+type AdminSection = 'users' | 'clips' | 'overview' | 'consultants' | 'companion' | 'bookings' | 'health';
 
 interface ConsultantDraft {
   id: string | null;
@@ -148,8 +152,14 @@ export function AdminDashboardPanel({
   onUpdateBookingStatus,
   onShowToast,
 }: AdminDashboardPanelProps) {
-  const {user, isBootstrapAdmin, signOutUser} = useAuth();
+  const {currentAdmin, logout} = useAdminAuth();
   const [section, setSection] = useState<AdminSection>('users');
+  const [pwModalOpen, setPwModalOpen] = useState(false);
+  const [pwCurrent, setPwCurrent] = useState('');
+  const [pwNext, setPwNext] = useState('');
+  const [pwConfirm, setPwConfirm] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwError, setPwError] = useState<string | null>(null);
   const [psychologists, setPsychologists] = useState<PsychologistProfile[]>(() =>
     loadAdminPsychologists(),
   );
@@ -491,6 +501,7 @@ export function AdminDashboardPanel({
 
   const subTabs: Array<{id: AdminSection; label: string; icon: typeof BarChart3}> = [
     {id: 'users', label: 'کاربران و نقش‌ها', icon: ShieldCheck},
+    {id: 'clips', label: 'کلیپ‌های آموزشی', icon: Video},
     {id: 'overview', label: 'نمای کلی و نمودارها', icon: BarChart3},
     {id: 'consultants', label: 'مدیریت مشاوران', icon: Users},
     {id: 'companion', label: 'تعرفه و سهمیه همراه', icon: MessageCircleHeart},
@@ -510,15 +521,37 @@ export function AdminDashboardPanel({
             <ShieldCheck className="h-4.5 w-4.5" />
           </span>
           <div className="min-w-0">
-            <p className="text-xs font-bold text-[#221F1A] dark:text-[#F4EFE6]">
-              {isBootstrapAdmin ? 'ادمین اصلی وارد شده است' : 'نشست مدیر فعال است'}
-            </p>
-            <p className="text-[11px] text-[#6E675C] dark:text-[#9EB0AA] truncate">
-              {user?.email || ''}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <p className="text-xs font-bold text-[#221F1A] dark:text-[#F4EFE6]">
+                {currentAdmin?.displayName || 'مدیر'}
+              </p>
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-[#F5EBD7] dark:bg-[#312617] text-[#9A6B26] dark:text-[#E3BE7A]">
+                {currentAdmin?.role === 'super_admin' ? 'ادمین اصلی' : 'ادمین'}
+              </span>
+            </div>
+            <p className="text-[11px] text-[#6E675C] dark:text-[#9EB0AA] truncate" dir="ltr">
+              @{currentAdmin?.username || ''}
+              {currentAdmin?.email ? ` · ${currentAdmin.email}` : ''}
             </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {currentAdmin && !currentAdmin.isEnvAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setPwCurrent('');
+                setPwNext('');
+                setPwConfirm('');
+                setPwError(null);
+                setPwModalOpen(true);
+              }}
+              className="min-h-[38px] px-3 rounded-xl border border-[var(--border)] text-xs font-semibold text-[var(--ink)] flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>تغییر رمز من</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExportAdminSnapshot}
@@ -529,7 +562,7 @@ export function AdminDashboardPanel({
           </button>
           <button
             type="button"
-            onClick={() => void signOutUser()}
+            onClick={() => void logout()}
             className="min-h-[38px] px-3 rounded-xl bg-[#F6E8E5] dark:bg-[#311F1C] text-[#9E473C] dark:text-[#E1988E] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5" />
@@ -563,6 +596,7 @@ export function AdminDashboardPanel({
 
       {/* SECTION 0: Users & RBAC Management */}
       {section === 'users' && <AdminUsersPanel onShowToast={onShowToast} />}
+      {section === 'clips' && <AdminVideoClipsPanel onShowToast={onShowToast} />}
 
       {/* SECTION 1: Overview & Charts */}
       {section === 'overview' && (
@@ -1218,10 +1252,10 @@ export function AdminDashboardPanel({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-base font-bold text-[var(--ink)]">
-                  مدیریت سهمیه روزانه و تعرفه بخش همراه
+                  مدیریت سهمیه روزانه و تعرفه همدل هوشمند
                 </h3>
                 <p className="text-xs text-[var(--ink-muted)] mt-1 leading-relaxed">
-                  هر تغییری که اینجا ذخیره کنی، بلافاصله در بخش «همراه» (گفت‌وگو، بگو چیکار کنم و نه گفتن و تعارف) اعمال می‌شود.
+                  هر تغییری که اینجا ذخیره کنی، بلافاصله در بخش «همدل هوشمند» (گفت‌وگو، راهنمای فوری و مهارت ارتباطی) اعمال می‌شود.
                 </p>
               </div>
               <button
@@ -1884,6 +1918,109 @@ export function AdminDashboardPanel({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Self change-password modal */}
+      {pwModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setPwError(null);
+              if (pwNext.length < 8) {
+                setPwError('کلمه عبور جدید باید حداقل ۸ کاراکتر باشد.');
+                return;
+              }
+              if (pwNext !== pwConfirm) {
+                setPwError('تکرار کلمه عبور با کلمه عبور جدید یکسان نیست.');
+                return;
+              }
+              setPwBusy(true);
+              void changeOwnAdminPassword(pwCurrent, pwNext)
+                .then((res) => {
+                  if (!res.ok) {
+                    setPwError(res.error || 'تغییر رمز عبور انجام نشد.');
+                    return;
+                  }
+                  setPwModalOpen(false);
+                  onShowToast('کلمه عبور حساب شما با موفقیت تغییر کرد.');
+                })
+                .catch(() => setPwError('اتصال به سرور برقرار نشد.'))
+                .finally(() => setPwBusy(false));
+            }}
+            className="w-full max-w-sm rounded-3xl bg-[#FFFDF9] dark:bg-[#182220] border border-[#E4DACA] dark:border-[#2A3B37] p-6 space-y-4"
+          >
+            <h3 className="text-base font-bold text-[#221F1A] dark:text-[#F4EFE6]">
+              تغییر کلمه عبور ادمین
+            </h3>
+            <div className="space-y-3">
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-[#5C5347] dark:text-[#C2CFCB]">
+                  کلمه عبور فعلی
+                </span>
+                <input
+                  type="password"
+                  dir="ltr"
+                  value={pwCurrent}
+                  onChange={(e) => setPwCurrent(e.target.value)}
+                  autoComplete="current-password"
+                  className="w-full min-h-[44px] rounded-xl border border-[#E4DACA] dark:border-[#2A3B37] bg-[#FAF6F0] dark:bg-[#101716] px-3 text-sm text-[#221F1A] dark:text-[#F4EFE6] text-left"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-[#5C5347] dark:text-[#C2CFCB]">
+                  کلمه عبور جدید (حداقل ۸ کاراکتر)
+                </span>
+                <input
+                  type="password"
+                  dir="ltr"
+                  value={pwNext}
+                  onChange={(e) => setPwNext(e.target.value)}
+                  autoComplete="new-password"
+                  className="w-full min-h-[44px] rounded-xl border border-[#E4DACA] dark:border-[#2A3B37] bg-[#FAF6F0] dark:bg-[#101716] px-3 text-sm text-[#221F1A] dark:text-[#F4EFE6] text-left"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-[#5C5347] dark:text-[#C2CFCB]">
+                  تکرار کلمه عبور جدید
+                </span>
+                <input
+                  type="password"
+                  dir="ltr"
+                  value={pwConfirm}
+                  onChange={(e) => setPwConfirm(e.target.value)}
+                  autoComplete="new-password"
+                  className="w-full min-h-[44px] rounded-xl border border-[#E4DACA] dark:border-[#2A3B37] bg-[#FAF6F0] dark:bg-[#101716] px-3 text-sm text-[#221F1A] dark:text-[#F4EFE6] text-left"
+                />
+              </label>
+            </div>
+            {pwError && (
+              <p className="text-xs font-semibold text-[#9E473C] dark:text-[#E1988E]">
+                {pwError}
+              </p>
+            )}
+            <div className="flex gap-2 pt-1">
+              <button
+                type="submit"
+                disabled={pwBusy}
+                className="flex-1 min-h-[44px] rounded-xl bg-[#14635C] text-white text-sm font-bold cursor-pointer disabled:opacity-60"
+              >
+                {pwBusy ? 'در حال ذخیره...' : 'ذخیره رمز جدید'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPwModalOpen(false)}
+                className="flex-1 min-h-[44px] rounded-xl bg-[#EFE8DC] dark:bg-[#22302D] text-[#221F1A] dark:text-[#F4EFE6] text-sm font-semibold cursor-pointer"
+              >
+                انصراف
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

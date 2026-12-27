@@ -1,5 +1,6 @@
 import {useEffect, useState} from 'react';
 import {Download, WifiOff} from 'lucide-react';
+import {getEitaaWebApp, isInsideEitaa, logEitaaEvent, triggerHaptic} from '../lib/eitaaSdk';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -55,6 +56,17 @@ export function PWAInstallButton() {
     const ua = window.navigator.userAgent.toLowerCase();
     setIsIOS(/iphone|ipad|ipod/.test(ua));
 
+    const wa = getEitaaWebApp();
+    if (wa && isInsideEitaa() && typeof wa.checkHomeScreenStatus === 'function') {
+      try {
+        wa.checkHomeScreenStatus((status) => {
+          if (status === 'added') setIsInstalled(true);
+        });
+      } catch {
+        // ignore unsupported client
+      }
+    }
+
     const handleBefore = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e as BeforeInstallPromptEvent);
@@ -81,6 +93,17 @@ export function PWAInstallButton() {
   }
 
   const handleInstall = async () => {
+    const wa = getEitaaWebApp();
+    if (wa && isInsideEitaa() && typeof wa.addToHomeScreen === 'function') {
+      try {
+        triggerHaptic('select');
+        wa.addToHomeScreen();
+        logEitaaEvent('addToHomeScreen', 'pwa_button');
+        return;
+      } catch {
+        // fall through to standard browser prompt
+      }
+    }
     if (deferredPrompt) {
       await deferredPrompt.prompt();
       const {outcome} = await deferredPrompt.userChoice;

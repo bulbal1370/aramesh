@@ -74,7 +74,7 @@ export const LIFE_PATHS: LifePathMeta[] = [
       {title: 'تماس کوتاه روزانه', desc: 'حتی یک سلام و احوالپرسی دو دقیقه‌ای با فرزندان یا دوستان دل را گرم می‌کند.'},
       {title: 'آلبوم خاطرات صوتی', desc: 'می‌توانید بدون تایپ، خاطره‌ای را با صدای خودتان ضبط کنید و دوباره بشنوید.'},
     ],
-    quickAction: {label: 'آلبوم خاطرات صوتی و خانواده', tab: 'culture', sub: 'special'},
+    quickAction: {label: 'آلبوم خاطرات صوتی و خانواده', tab: 'growth', sub: 'family'},
   },
   {
     id: 'work',
@@ -114,7 +114,7 @@ export const LIFE_PATHS: LifePathMeta[] = [
       {title: 'همه احساس‌ها مجازند', desc: 'عصبانی شدن یا ترسیدن اشکالی ندارد؛ مهم این است که با هم راه آرام شدنش را پیدا کنیم.'},
       {title: 'تنفس فوت کردن شمع', desc: 'به کودک بگو آرام از بینی بو بکشد (مثل گل) و آرام فوت کند (مثل شمع تولد).'},
     ],
-    quickAction: {label: 'بازی‌های ساده تمرکز و شمارش رنگ', tab: 'calm', sub: 'focus'},
+    quickAction: {label: 'بازی‌های آرام حضور ذهن و شمارش رنگ', tab: 'calm', sub: 'focus'},
   },
   {
     id: 'grief',

@@ -1,9 +1,13 @@
 import {useEffect, useMemo, useState} from 'react';
 import {
   Check,
+  Lock,
+  Maximize2,
+  Minimize2,
   Minus,
   Moon,
   Pause,
+  Phone,
   Play,
   Plus,
   RotateCcw,
@@ -12,6 +16,8 @@ import {
   Sparkles,
   Timer,
   Trash2,
+  Unlock,
+  Video,
   Volume2,
   VolumeX,
   Wind,
@@ -23,7 +29,14 @@ import {
   SOUND_TRACKS,
 } from '../data/content';
 import {ambientAudio, type AudioPlaybackStatus} from '../lib/audioEngine';
-import {triggerHaptic} from '../lib/eitaaSdk';
+import {
+  getEitaaWebApp,
+  isInsideEitaa,
+  toggleEitaaFullscreen,
+  toggleEitaaOrientationLock,
+  toggleEitaaSpeakerMode,
+  triggerHaptic,
+} from '../lib/eitaaSdk';
 import {createId, toPersianDigits} from '../lib/storage';
 import type {AppState, CozyGameState, CustomCopingCard, NavTab, SoundTrackId} from '../types';
 import {BoxBreathingGuide} from './BoxBreathingGuide';
@@ -32,6 +45,10 @@ import {NightStoriesSection} from './NightStoriesSection';
 import {QuickCalmMethodsSection} from './QuickCalmMethodsSection';
 import {QuickFocusGames} from './QuickFocusGames';
 import {RelatedSectionsBar} from './RelatedSectionsBar';
+import {RelaxationLibrary} from './RelaxationLibrary';
+import {VideoClipsView} from './VideoClipsView';
+import {BellyBreathingStudio, DoubleSighStudio} from './relaxation/BreathStudios';
+import {SleepSanctuaryStudio} from './relaxation/SleepSanctuaryStudio';
 
 interface SavedCustomMix {
   id: string;
@@ -120,20 +137,26 @@ export function CalmView({
   onDeleteCopingCard,
   onJump,
 }: CalmViewProps) {
-  const [subTab, setSubTab] = useState<'breath' | 'focus' | 'sound' | 'coping' | 'stories'>(
+  const [subTab, setSubTab] = useState<'breath' | 'focus' | 'sound' | 'coping' | 'sleep' | 'clips' | 'stories'>(
     initialSubTab === 'focus' ||
       initialSubTab === 'sound' ||
       initialSubTab === 'coping' ||
+      initialSubTab === 'sleep' ||
+      initialSubTab === 'clips' ||
       (initialSubTab === 'stories' && showStories)
       ? initialSubTab
       : 'breath',
   );
   const [focusMode, setFocusMode] = useState<'cozy' | 'quick'>('cozy');
-  const [copingPane, setCopingPane] = useState<'methods' | 'body'>('methods');
+  const [copingPane, setCopingPane] = useState<'library' | 'methods' | 'body'>('library');
 
   // Breathing engine + collapsible custom settings
-  const [breathMode, setBreathMode] = useState<'box' | 'presets'>(
-    initialPresetId && initialPresetId !== 'box-4444' ? 'presets' : 'box',
+  const [breathMode, setBreathMode] = useState<'box' | 'belly' | 'sigh' | 'presets'>(
+    initialPresetId === 'calm-46'
+      ? 'belly'
+      : initialPresetId && initialPresetId !== 'box-4444'
+        ? 'presets'
+        : 'box',
   );
   const [presetId, setPresetId] = useState<string>(initialPresetId || BREATHING_PRESETS[0].id);
   const [useCustom, setUseCustom] = useState(false);
@@ -179,6 +202,9 @@ export function CalmView({
   const [newMixName, setNewMixName] = useState('');
   const [showSaveMix, setShowSaveMix] = useState(false);
   const [showSleepPicker, setShowSleepPicker] = useState(false);
+  const [eitaaTick, setEitaaTick] = useState(0);
+  const inEitaa = isInsideEitaa();
+  const eitaaWa = inEitaa ? getEitaaWebApp() : null;
 
   useEffect(() => {
     try {
@@ -194,6 +220,8 @@ export function CalmView({
       initialSubTab === 'focus' ||
       initialSubTab === 'sound' ||
       initialSubTab === 'coping' ||
+      initialSubTab === 'sleep' ||
+      initialSubTab === 'clips' ||
       (initialSubTab === 'stories' && showStories)
     ) {
       setSubTab(initialSubTab);
@@ -320,14 +348,16 @@ export function CalmView({
   );
 
   const tabs: Array<{
-    id: 'breath' | 'sound' | 'coping' | 'focus' | 'stories';
+    id: 'breath' | 'sound' | 'coping' | 'sleep' | 'clips' | 'focus' | 'stories';
     label: string;
     icon: typeof Wind;
   }> = [
     {id: 'breath', label: 'تنفس', icon: Wind},
     {id: 'sound', label: 'صداها', icon: Volume2},
     {id: 'coping', label: 'آرام‌سازی', icon: ShieldCheck},
-    {id: 'focus', label: 'تمرکز', icon: Sparkles},
+    {id: 'sleep', label: 'خواب', icon: Moon},
+    {id: 'clips', label: 'تماشای آرام', icon: Video},
+    {id: 'focus', label: 'باغ مراقبت', icon: Sparkles},
     ...(showStories ? [{id: 'stories' as const, label: 'داستان شب', icon: Moon}] : []),
   ];
 
@@ -399,40 +429,76 @@ export function CalmView({
         })}
       </nav>
 
+      {/* Compact Eitaa native controls (fullscreen, orientation lock, speaker/earpiece) */}
+      {inEitaa && (subTab === 'breath' || subTab === 'sound' || subTab === 'sleep' || subTab === 'clips') && (
+        <div
+          key={eitaaTick}
+          className="flex items-center justify-end gap-1.5 flex-wrap"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              toggleEitaaFullscreen();
+              setEitaaTick((t) => t + 1);
+            }}
+            className="min-h-[34px] px-2.5 rounded-xl bg-[#EFE8DC] dark:bg-[#1C2825] text-[11px] font-semibold text-[#5C5347] dark:text-[#A4B3AE] inline-flex items-center gap-1 cursor-pointer"
+          >
+            {eitaaWa?.isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            <span>{eitaaWa?.isFullscreen ? 'خروج تمام‌صفحه' : 'تمام‌صفحه'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              toggleEitaaOrientationLock();
+              setEitaaTick((t) => t + 1);
+            }}
+            className="min-h-[34px] px-2.5 rounded-xl bg-[#EFE8DC] dark:bg-[#1C2825] text-[11px] font-semibold text-[#5C5347] dark:text-[#A4B3AE] inline-flex items-center gap-1 cursor-pointer"
+          >
+            {eitaaWa?.isOrientationLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+            <span>{eitaaWa?.isOrientationLocked ? 'چرخش قفل' : 'قفل چرخش'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              toggleEitaaSpeakerMode();
+              setEitaaTick((t) => t + 1);
+            }}
+            className="min-h-[34px] px-2.5 rounded-xl bg-[#EFE8DC] dark:bg-[#1C2825] text-[11px] font-semibold text-[#5C5347] dark:text-[#A4B3AE] inline-flex items-center gap-1 cursor-pointer"
+          >
+            {eitaaWa?.isSpeakerOn === false ? <Phone className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+            <span>{eitaaWa?.isSpeakerOn === false ? 'حالت گوشی' : 'بلندگو'}</span>
+          </button>
+        </div>
+      )}
+
       {/* ==================== TAB 1: BREATHING (ZERO-SCROLL FOCUS STAGE) ==================== */}
       {subTab === 'breath' && (
         <div className="space-y-3">
           <div className="flex items-center justify-center">
-            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#EFE8DC] dark:bg-[#1A2522]">
-              <button
-                type="button"
-                onClick={() => {
-                  ambientAudio.stopVoice();
-                  setRunning(false);
-                  setBreathMode('box');
-                }}
-                className={`min-h-[36px] px-4 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
-                  breathMode === 'box'
-                    ? 'bg-[#FFFDF9] dark:bg-[#273834] text-[#14635C] dark:text-[#78C6B7]'
-                    : 'text-[#7A6F61] dark:text-[#9EB0AA]'
-                }`}
-              >
-                باکس مربعی
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  ambientAudio.stopVoice();
-                  setBreathMode('presets');
-                }}
-                className={`min-h-[36px] px-4 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
-                  breathMode === 'presets'
-                    ? 'bg-[#FFFDF9] dark:bg-[#273834] text-[#14635C] dark:text-[#78C6B7]'
-                    : 'text-[#7A6F61] dark:text-[#9EB0AA]'
-                }`}
-              >
-                الگوهای آماده و دلخواه
-              </button>
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#EFE8DC] dark:bg-[#1A2522] overflow-x-auto no-scrollbar max-w-full">
+              {[
+                {id: 'box' as const, label: 'باکس جعبه‌ای'},
+                {id: 'belly' as const, label: 'تنفس شکمی (۵ دق)'},
+                {id: 'sigh' as const, label: 'آه دوتایی'},
+                {id: 'presets' as const, label: 'الگوها و دلخواه'},
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    ambientAudio.stopVoice();
+                    setRunning(false);
+                    setBreathMode(m.id);
+                  }}
+                  className={`min-h-[36px] px-3 sm:px-3.5 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                    breathMode === m.id
+                      ? 'bg-[#FFFDF9] dark:bg-[#273834] text-[#14635C] dark:text-[#78C6B7]'
+                      : 'text-[#7A6F61] dark:text-[#9EB0AA]'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -441,6 +507,20 @@ export function CalmView({
               defaultChimeEnabled={chimeEnabled}
               onCompleteBreath={onCompleteBreath}
             />
+          ) : breathMode === 'belly' ? (
+            <div className="sanctuary-surface rounded-3xl p-4 sm:p-6">
+              <BellyBreathingStudio
+                defaultChimeEnabled={chimeEnabled}
+                onComplete={() => onCompleteBreath()}
+              />
+            </div>
+          ) : breathMode === 'sigh' ? (
+            <div className="sanctuary-surface rounded-3xl p-4 sm:p-6">
+              <DoubleSighStudio
+                defaultChimeEnabled={chimeEnabled}
+                onComplete={() => onCompleteBreath()}
+              />
+            </div>
           ) : (
             <div className="space-y-3">
               {/* Single-row scrollable preset selector */}
@@ -894,31 +974,51 @@ export function CalmView({
       {subTab === 'coping' && (
         <div className="space-y-3">
           <div className="flex items-center justify-center">
-            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#EFE8DC] dark:bg-[#1A2522]">
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#EFE8DC] dark:bg-[#1A2522] overflow-x-auto no-scrollbar max-w-full">
+              <button
+                type="button"
+                onClick={() => setCopingPane('library')}
+                className={`min-h-[36px] px-3.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                  copingPane === 'library'
+                    ? 'bg-[#FFFDF9] dark:bg-[#273834] text-[#14635C] dark:text-[#78C6B7]'
+                    : 'text-[#7A6F61] dark:text-[#9EB0AA]'
+                }`}
+              >
+                تمرین‌های تخصصی (۱۳)
+              </button>
               <button
                 type="button"
                 onClick={() => setCopingPane('methods')}
-                className={`min-h-[36px] px-4 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                className={`min-h-[36px] px-3.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
                   copingPane === 'methods'
                     ? 'bg-[#FFFDF9] dark:bg-[#273834] text-[#14635C] dark:text-[#78C6B7]'
                     : 'text-[#7A6F61] dark:text-[#9EB0AA]'
                 }`}
               >
-                روش‌های سریع آرام شدن
+                روش‌های سریع و شخصی
               </button>
               <button
                 type="button"
                 onClick={() => setCopingPane('body')}
-                className={`min-h-[36px] px-4 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                className={`min-h-[36px] px-3.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
                   copingPane === 'body'
                     ? 'bg-[#FFFDF9] dark:bg-[#273834] text-[#14635C] dark:text-[#78C6B7]'
                     : 'text-[#7A6F61] dark:text-[#9EB0AA]'
                 }`}
               >
-                بازگشت به بدن (۲ دقیقه)
+                بازگشت به بدن (۲ دق)
               </button>
             </div>
           </div>
+
+          {copingPane === 'library' && (
+            <RelaxationLibrary
+              defaultChimeEnabled={chimeEnabled}
+              onApplyMix={onApplyMix}
+              onCompleteSession={onCompleteBreath}
+              onOpenQuickMethods={() => setCopingPane('methods')}
+            />
+          )}
 
           {copingPane === 'methods' && (
             <QuickCalmMethodsSection
@@ -1021,7 +1121,7 @@ export function CalmView({
                     : 'text-[#7A6F61] dark:text-[#9EB0AA]'
                 }`}
               >
-                تمرین سریع تمرکز
+                مکث و حضور ذهن
               </button>
             </div>
           </div>
@@ -1037,6 +1137,19 @@ export function CalmView({
             <QuickFocusGames chimeEnabled={chimeEnabled} onCompleteExercise={onCompleteBreath} />
           )}
         </div>
+      )}
+
+      {/* ==================== TAB: SLEEP SANCTUARY ==================== */}
+      {subTab === 'sleep' && (
+        <SleepSanctuaryStudio
+          defaultChimeEnabled={chimeEnabled}
+          onCompleteSession={onCompleteBreath}
+        />
+      )}
+
+      {/* ==================== TAB: EDUCATIONAL & COUNSELING VIDEO CLIPS ==================== */}
+      {subTab === 'clips' && (
+        <VideoClipsView onOpenAdmin={() => onJump('manage', 'admin')} />
       )}
 
       {/* ==================== TAB 5: NIGHT STORIES ==================== */}
