@@ -51,7 +51,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,json}'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//],
@@ -70,6 +70,14 @@ export default defineConfig(() => {
               options: {
                 cacheName: 'google-fonts-files',
                 expiration: {maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 365},
+              },
+            },
+            {
+              urlPattern: /\/src\/assets\/images\/.*\.(?:jpg|jpeg|png|webp)$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'aramesh-sanctuary-images',
+                expiration: {maxEntries: 40, maxAgeSeconds: 60 * 60 * 24 * 30},
               },
             },
           ],
@@ -98,6 +106,34 @@ export default defineConfig(() => {
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+    },
+    build: {
+      target: 'es2022',
+      chunkSizeWarningLimit: 900,
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('node_modules')) {
+              if (id.includes('react-dom') || id.includes('/react/')) return 'vendor-react';
+              if (id.includes('recharts') || id.includes('d3-')) return 'vendor-charts';
+              if (id.includes('jspdf') || id.includes('html-to-image')) return 'vendor-pdf';
+              if (id.includes('firebase')) return 'vendor-firebase';
+              if (id.includes('lucide-react')) return 'vendor-icons';
+              return undefined;
+            }
+            if (id.includes('/src/data/psychTests')) return 'data-tests';
+            if (
+              id.includes('/src/data/content') ||
+              id.includes('/src/data/nightStories') ||
+              id.includes('/src/data/relaxationCatalog') ||
+              id.includes('/src/data/pathways')
+            ) {
+              return 'data-content';
+            }
+            return undefined;
+          },
+        },
+      },
     },
     resolve: {
       dedupe: ['react', 'react-dom'],

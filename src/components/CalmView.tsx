@@ -618,25 +618,51 @@ export function CalmView({
                 <div className="relative flex h-52 w-52 sm:h-60 sm:w-60 items-center justify-center my-3 sm:my-4">
                   <div
                     aria-hidden="true"
-                    className="absolute inset-4 rounded-full border border-dashed border-[#14635C]/25 dark:border-[#78C6B7]/25"
+                    className={`breath-glow-halo absolute inset-3 rounded-full bg-[#14635C]/12 dark:bg-[#78C6B7]/14 blur-xl pointer-events-none ${
+                      !running && !finished ? 'animate-breath-ring' : ''
+                    }`}
+                    style={{
+                      transform: running ? `scale(${currentPhase.scale * 1.12})` : 'scale(0.95)',
+                      opacity: running ? (currentPhase.scale > 1 ? 0.85 : 0.35) : 0.5,
+                      transitionDuration: running ? `${currentPhase.seconds * 1000}ms` : '650ms',
+                    }}
                   />
                   <div
-                    className="breath-orb h-36 w-36 rounded-full bg-[#E2F1EE] dark:bg-[#1B332E] flex flex-col items-center justify-center border border-[#14635C]/15 dark:border-[#78C6B7]/20"
+                    aria-hidden="true"
+                    className="breath-glow-halo absolute inset-4 rounded-full border border-dashed border-[#14635C]/25 dark:border-[#78C6B7]/25 pointer-events-none"
+                    style={{
+                      transform: running ? `scale(${currentPhase.scale * 1.04})` : 'scale(1)',
+                      transitionDuration: running ? `${currentPhase.seconds * 1000}ms` : '650ms',
+                    }}
+                  />
+                  <div
+                    className={`breath-orb h-36 w-36 rounded-full bg-[#E2F1EE] dark:bg-[#1B332E] flex flex-col items-center justify-center border border-[#14635C]/20 dark:border-[#78C6B7]/25 ${
+                      !running && !finished ? 'animate-breath-idle' : ''
+                    }`}
                     style={{
                       transform: running ? `scale(${currentPhase.scale})` : 'scale(1)',
-                      transitionDuration: running ? `${currentPhase.seconds * 1000}ms` : '450ms',
+                      boxShadow: running
+                        ? `0 14px 36px -14px rgba(20, 99, 92, ${currentPhase.scale > 1 ? '0.42' : '0.18'})`
+                        : '0 8px 24px -16px rgba(20, 99, 92, 0.22)',
+                      transitionDuration: running ? `${currentPhase.seconds * 1000}ms` : '650ms',
                     }}
                   >
                     <span className="text-4xl font-bold text-[#14635C] dark:text-[#78C6B7] tabular-nums leading-none">
                       {finished ? 'تمام' : toPersianDigits(secLeft)}
                     </span>
-                    <span className="text-xs sm:text-sm font-bold text-[#221F1A] dark:text-[#F4EFE6] mt-2">
+                    <span
+                      key={finished ? 'preset-done' : currentPhase.label}
+                      className="animate-breath-phase text-xs sm:text-sm font-bold text-[#221F1A] dark:text-[#F4EFE6] mt-2"
+                    >
                       {finished ? 'آرام‌تر شدی' : currentPhase.label}
                     </span>
                   </div>
                 </div>
 
-                <p className="text-xs sm:text-sm text-[#5C5347] dark:text-[#B6C2BC] max-w-sm leading-relaxed">
+                <p
+                  key={finished ? 'done-msg' : currentPhase.instruction}
+                  className="animate-breath-phase text-xs sm:text-sm text-[#5C5347] dark:text-[#B6C2BC] max-w-sm leading-relaxed"
+                >
                   {finished
                     ? 'آفرین! تمرین تمام شد و در گزارش امروز ثبت شد.'
                     : currentPhase.instruction}

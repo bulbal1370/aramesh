@@ -462,10 +462,29 @@ export function BoxBreathingGuide({
       <div className="relative w-[224px] h-[224px] sm:w-[258px] sm:h-[258px] flex items-center justify-center my-4 sm:my-5">
         <div
           aria-hidden="true"
-          className="absolute inset-4 rounded-full blur-2xl opacity-20 transition-all duration-700 pointer-events-none"
+          className={`breath-glow-halo absolute inset-3 rounded-full blur-2xl pointer-events-none ${
+            !running && !finished ? 'animate-breath-ring' : ''
+          }`}
           style={{
             backgroundColor: currentPhase.accentHex,
-            transform: running ? `scale(${currentPhase.orbScale * 1.05})` : 'scale(0.9)',
+            opacity: running ? (currentPhase.key === 'inhale' || currentPhase.key === 'holdFull' ? 0.28 : 0.14) : 0.16,
+            transform: running ? `scale(${currentPhase.orbScale * 1.12})` : 'scale(0.94)',
+            transitionDuration: running ? `${secondsPerSide * 1000}ms` : '650ms',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          className={`breath-glow-halo absolute inset-7 rounded-full border pointer-events-none ${
+            running && (currentPhase.key === 'holdFull' || currentPhase.key === 'holdEmpty')
+              ? 'animate-breath-hold'
+              : !running && !finished
+                ? 'animate-breath-idle'
+                : ''
+          }`}
+          style={{
+            borderColor: `${currentPhase.accentHex}38`,
+            transform: running ? `scale(${currentPhase.orbScale * 1.06})` : 'scale(0.96)',
+            transitionDuration: running ? `${secondsPerSide * 1000}ms` : '650ms',
           }}
         />
 
@@ -500,15 +519,16 @@ export function BoxBreathingGuide({
             strokeLinecap="round"
             strokeDasharray={TOTAL_PERIMETER}
             strokeDashoffset={dashOffset}
-            className="transition-[stroke] duration-300"
+            className="transition-[stroke] duration-500"
           />
 
           <circle
             cx={orbPos.x}
             cy={orbPos.y}
-            r={running ? 13 : 9}
+            r={running ? 14 : 9}
             fill={currentPhase.accentHex}
-            opacity={0.22}
+            opacity={running ? 0.24 : 0.16}
+            className="transition-[r,fill,opacity] duration-500"
           />
           <circle
             cx={orbPos.x}
@@ -517,35 +537,46 @@ export function BoxBreathingGuide({
             fill={currentPhase.accentHex}
             stroke="#FFFDF9"
             strokeWidth={2.5}
+            className="transition-[r,fill] duration-500"
           />
         </svg>
 
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           <div
-            className="flex h-32 w-32 sm:h-36 sm:w-36 flex-col items-center justify-center rounded-[28px] bg-[#FAF6F0] dark:bg-[#131C1A] border border-[#E4DACA] dark:border-[#2A3B37] transition-transform duration-700 ease-in-out text-center px-2"
+            className={`breath-orb flex h-32 w-32 sm:h-36 sm:w-36 flex-col items-center justify-center rounded-[28px] bg-[#FAF6F0] dark:bg-[#131C1A] border text-center px-2 ${
+              !running && !finished ? 'animate-breath-idle' : ''
+            }`}
             style={{
+              borderColor: running ? `${currentPhase.accentHex}55` : undefined,
+              boxShadow: running
+                ? `0 12px 34px -14px ${currentPhase.accentHex}55`
+                : '0 8px 24px -18px rgba(20, 99, 92, 0.25)',
               transform: running ? `scale(${currentPhase.orbScale})` : 'scale(1)',
+              transitionDuration: running ? `${secondsPerSide * 1000}ms` : '650ms',
             }}
           >
             {finished ? (
-              <>
+              <div className="animate-breath-phase flex flex-col items-center">
                 <CheckCircle2 className="h-9 w-9 text-[#14635C] dark:text-[#78C6B7]" />
                 <span className="text-sm font-bold text-[#221F1A] dark:text-[#F4EFE6] mt-1.5">
                   تمام شد
                 </span>
-              </>
+              </div>
             ) : (
-              <>
+              <div className="flex flex-col items-center">
                 <span
-                  className="text-4xl font-bold tabular-nums leading-none"
+                  className="text-4xl font-bold tabular-nums leading-none transition-colors duration-500"
                   style={{color: currentPhase.accentHex}}
                 >
                   {toPersianDigits(running ? secondsLeftInPhase : secondsPerSide)}
                 </span>
-                <span className="text-xs sm:text-sm font-bold text-[#221F1A] dark:text-[#F4EFE6] mt-2">
+                <span
+                  key={currentPhase.key}
+                  className="animate-breath-phase text-xs sm:text-sm font-bold text-[#221F1A] dark:text-[#F4EFE6] mt-2"
+                >
                   {currentPhase.label}
                 </span>
-              </>
+              </div>
             )}
           </div>
         </div>
@@ -558,10 +589,10 @@ export function BoxBreathingGuide({
           return (
             <div
               key={phase.key}
-              className={`rounded-xl py-1.5 px-1 text-center text-[11px] font-bold transition-colors whitespace-nowrap ${
+              className={`rounded-xl py-1.5 px-1 text-center text-[11px] font-bold transition-all duration-500 whitespace-nowrap ${
                 active
-                  ? 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716]'
-                  : 'bg-[#F2EBE0] dark:bg-[#202D2A] text-[#7A6F61] dark:text-[#8B9992]'
+                  ? 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716] scale-[1.03]'
+                  : 'bg-[#F2EBE0] dark:bg-[#202D2A] text-[#7A6F61] dark:text-[#8B9992] opacity-80'
               }`}
             >
               {phase.shortLabel}
@@ -584,7 +615,10 @@ export function BoxBreathingGuide({
       </button>
 
       {/* One-line serene instruction */}
-      <p className="text-xs sm:text-sm text-[#5C5347] dark:text-[#B6C2BC] text-center max-w-sm mt-3 leading-relaxed">
+      <p
+        key={finished ? 'done' : currentPhase.key}
+        className="animate-breath-phase text-xs sm:text-sm text-[#5C5347] dark:text-[#B6C2BC] text-center max-w-sm mt-3 leading-relaxed"
+      >
         {finished
           ? 'آفرین، تمام دورها انجام شد و در سابقه امروز ثبت گردید.'
           : currentPhase.instruction}

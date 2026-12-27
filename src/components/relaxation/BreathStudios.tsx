@@ -24,6 +24,11 @@ function formatClock(sec: number): string {
   return `${toPersianDigits(String(m).padStart(2, '0'))}:${toPersianDigits(String(s).padStart(2, '0'))}`;
 }
 
+function easeInOutSine(t: number): number {
+  const clamped = Math.min(1, Math.max(0, t));
+  return 0.5 - 0.5 * Math.cos(Math.PI * clamped);
+}
+
 /**
  * 1. Diaphragmatic / Belly Breathing (حدود ۵ دقیقه)
  * 4s inhale (belly rises) -> 6s slow exhale
@@ -90,8 +95,11 @@ export function BellyBreathingStudio({defaultChimeEnabled, onComplete}: StudioPr
     };
   }, [running, finished, totalTargetSec, chimeOn, onComplete]);
 
-  const inhaleProgress = phase === 'inhale' ? phaseElapsed / 4 : 1 - phaseElapsed / 6;
-  const smoothBellyScale = running ? 0.78 + inhaleProgress * 0.44 : 0.88;
+  const inhaleProgress =
+    phase === 'inhale'
+      ? easeInOutSine(phaseElapsed / 4)
+      : 1 - easeInOutSine(phaseElapsed / 6);
+  const smoothBellyScale = running ? 0.78 + inhaleProgress * 0.44 : 0.9;
   const ringRadius = 92;
   const ringCirc = 2 * Math.PI * ringRadius;
   const ringOffset = ringCirc * (1 - progress01);
@@ -173,34 +181,54 @@ export function BellyBreathingStudio({defaultChimeEnabled, onComplete}: StudioPr
           {/* Soft Outer Breath Wave */}
           <div
             aria-hidden="true"
-            className="absolute h-40 w-40 rounded-full bg-[#14635C]/12 dark:bg-[#78C6B7]/14"
+            className={`absolute h-44 w-44 rounded-full bg-[#14635C]/10 dark:bg-[#78C6B7]/12 blur-md ${
+              !running && !finished ? 'animate-breath-ring' : ''
+            }`}
             style={{
-              transform: `scale(${smoothBellyScale * 1.12})`,
-              transition: running ? 'none' : 'transform 400ms ease',
+              transform: `scale(${smoothBellyScale * 1.18})`,
+              opacity: running ? 0.55 + inhaleProgress * 0.4 : 0.5,
+              transition: running ? 'none' : 'transform 650ms var(--ease-breath), opacity 650ms var(--ease-breath)',
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="absolute h-40 w-40 rounded-full border border-[#14635C]/20 dark:border-[#78C6B7]/22"
+            style={{
+              transform: `scale(${smoothBellyScale * 1.1})`,
+              opacity: running ? 0.35 + inhaleProgress * 0.45 : 0.3,
+              transition: running ? 'none' : 'transform 650ms var(--ease-breath), opacity 650ms var(--ease-breath)',
             }}
           />
 
           {/* Belly Rise Dome */}
           <div
-            className="relative h-32 w-32 rounded-full bg-[#E2F1EE] dark:bg-[#1B332E] border border-[#14635C]/25 dark:border-[#78C6B7]/30 flex flex-col items-center justify-center"
+            className={`relative h-32 w-32 rounded-full bg-[#E2F1EE] dark:bg-[#1B332E] border border-[#14635C]/25 dark:border-[#78C6B7]/30 flex flex-col items-center justify-center ${
+              !running && !finished ? 'animate-breath-idle' : ''
+            }`}
             style={{
               transform: `scale(${smoothBellyScale})`,
-              transition: running ? 'none' : 'transform 400ms ease',
+              boxShadow: running
+                ? `0 14px 36px -14px rgba(20, 99, 92, ${(0.2 + inhaleProgress * 0.25).toFixed(2)})`
+                : '0 10px 26px -16px rgba(20, 99, 92, 0.22)',
+              transition: running ? 'none' : 'transform 650ms var(--ease-breath), box-shadow 650ms var(--ease-breath)',
             }}
           >
             {finished ? (
-              <>
+              <div className="animate-breath-phase flex flex-col items-center">
                 <CheckCircle2 className="h-9 w-9 text-[#14635C] dark:text-[#78C6B7]" />
                 <span className="text-xs font-bold text-[#221F1A] dark:text-[#F4EFE6] mt-1">
                   تمام شد
                 </span>
-              </>
+              </div>
             ) : (
               <>
                 <span className="text-4xl font-bold tabular-nums text-[#14635C] dark:text-[#78C6B7] leading-none">
                   {toPersianDigits(running ? phaseSecLeft : 4)}
                 </span>
-                <span className="text-xs font-bold text-[#221F1A] dark:text-[#F4EFE6] mt-1.5">
+                <span
+                  key={phase}
+                  className="animate-breath-phase text-xs font-bold text-[#221F1A] dark:text-[#F4EFE6] mt-1.5"
+                >
                   {phase === 'inhale' ? 'دم از بینی' : 'بازدم آرام'}
                 </span>
               </>
@@ -213,7 +241,10 @@ export function BellyBreathingStudio({defaultChimeEnabled, onComplete}: StudioPr
           {formatClock(totalTargetSec - totalElapsed)}
         </p>
 
-        <p className="text-sm font-semibold text-[#221F1A] dark:text-[#F4EFE6] mt-2.5 max-w-sm leading-relaxed">
+        <p
+          key={finished ? 'belly-done' : phase}
+          className="animate-breath-phase text-sm font-semibold text-[#221F1A] dark:text-[#F4EFE6] mt-2.5 max-w-sm leading-relaxed"
+        >
           {finished
             ? 'آفرین، تنفس شکمی تمام شد. یک لحظه سبکی شکم و شانه‌ها را حس کن.'
             : phase === 'inhale'
@@ -328,9 +359,9 @@ export function DoubleSighStudio({defaultChimeEnabled, onComplete}: StudioProps)
 
   let fillLevel = 0.25;
   if (running) {
-    if (pos < 3) fillLevel = 0.25 + (pos / 3) * 0.55; // up to 0.8
-    else if (pos < 4.5) fillLevel = 0.8 + ((pos - 3) / 1.5) * 0.28; // crest to 1.08
-    else fillLevel = 1.08 - ((pos - 4.5) / 6.5) * 0.83; // long smooth drop
+    if (pos < 3) fillLevel = 0.25 + easeInOutSine(pos / 3) * 0.55; // organic rise to 0.8
+    else if (pos < 4.5) fillLevel = 0.8 + easeInOutSine((pos - 3) / 1.5) * 0.28; // soft top-up crest to 1.08
+    else fillLevel = 1.08 - easeInOutSine((pos - 4.5) / 6.5) * 0.83; // long silky exhale release
   }
 
   const label = finished
@@ -396,36 +427,60 @@ export function DoubleSighStudio({defaultChimeEnabled, onComplete}: StudioProps)
       {/* Double-wave animated orb */}
       <div className="flex flex-col items-center text-center py-2">
         <div className="relative h-56 w-56 flex items-center justify-center">
-          {/* Outer double-crest halo */}
+          {/* Outer double-crest soft glow & halo */}
           <div
             aria-hidden="true"
-            className="absolute h-44 w-44 rounded-full border-2 border-[#14635C]/25 dark:border-[#78C6B7]/25"
+            className={`absolute h-44 w-44 rounded-full blur-xl transition-colors duration-700 ${
+              phaseKey === 'in2' && running
+                ? 'bg-[#9E6A1C]/20 dark:bg-[#E3BE7A]/22'
+                : 'bg-[#14635C]/15 dark:bg-[#78C6B7]/16'
+            } ${!running && !finished ? 'animate-breath-ring' : ''}`}
             style={{
-              transform: `scale(${0.75 + fillLevel * 0.42})`,
-              opacity: phaseKey === 'in2' && running ? 0.95 : 0.4,
+              transform: `scale(${0.78 + fillLevel * 0.46})`,
+              opacity: running ? (phaseKey === 'in2' ? 0.95 : 0.65) : 0.45,
+              transition: running ? 'background-color 700ms ease, opacity 500ms ease' : 'transform 650ms var(--ease-breath), opacity 650ms ease',
             }}
           />
           <div
-            className={`relative h-36 w-36 rounded-full flex flex-col items-center justify-center border transition-colors duration-300 ${
+            aria-hidden="true"
+            className={`absolute h-44 w-44 rounded-full border-2 transition-colors duration-700 ${
+              phaseKey === 'in2' && running
+                ? 'border-[#9E6A1C]/35 dark:border-[#E3BE7A]/40'
+                : 'border-[#14635C]/25 dark:border-[#78C6B7]/25'
+            }`}
+            style={{
+              transform: `scale(${0.75 + fillLevel * 0.42})`,
+              opacity: phaseKey === 'in2' && running ? 0.95 : 0.45,
+              transition: running ? 'border-color 700ms ease, opacity 500ms ease' : 'transform 650ms var(--ease-breath), opacity 650ms ease',
+            }}
+          />
+          <div
+            className={`relative h-36 w-36 rounded-full flex flex-col items-center justify-center border transition-[background-color,border-color,box-shadow] duration-700 ${
               phaseKey === 'in2' && running
                 ? 'bg-[#FBF2E1] dark:bg-[#2E2416] border-[#9E6A1C]/40 dark:border-[#E3BE7A]/40'
                 : 'bg-[#E2F1EE] dark:bg-[#1B332E] border-[#14635C]/25 dark:border-[#78C6B7]/30'
-            }`}
+            } ${!running && !finished ? 'animate-breath-idle' : ''}`}
             style={{
               transform: `scale(${0.76 + fillLevel * 0.36})`,
+              boxShadow: running
+                ? phaseKey === 'in2'
+                  ? '0 14px 38px -12px rgba(158, 106, 28, 0.34)'
+                  : `0 12px 34px -14px rgba(20, 99, 92, ${(0.18 + fillLevel * 0.2).toFixed(2)})`
+                : '0 10px 26px -16px rgba(20, 99, 92, 0.2)',
+              transition: running ? 'background-color 700ms ease, border-color 700ms ease, box-shadow 500ms ease' : 'transform 650ms var(--ease-breath)',
             }}
           >
             {finished ? (
-              <CheckCircle2 className="h-9 w-9 text-[#14635C] dark:text-[#78C6B7]" />
+              <CheckCircle2 className="animate-breath-phase h-9 w-9 text-[#14635C] dark:text-[#78C6B7]" />
             ) : (
-              <>
+              <div key={phaseKey} className="animate-breath-phase flex flex-col items-center">
                 <span className="text-xs font-bold text-[#7A6F61] dark:text-[#8B9992] tabular-nums">
                   {phaseKey === 'in1' ? 'گام ۱' : phaseKey === 'in2' ? 'گام ۲' : 'بازدم'}
                 </span>
                 <span className="text-base font-extrabold text-[#221F1A] dark:text-[#F4EFE6] mt-1 px-2 leading-tight">
                   {phaseKey === 'in1' ? 'دم عمیق' : phaseKey === 'in2' ? '+ دم کوتاه' : 'رها کن…'}
                 </span>
-              </>
+              </div>
             )}
           </div>
         </div>
@@ -439,12 +494,12 @@ export function DoubleSighStudio({defaultChimeEnabled, onComplete}: StudioProps)
           ].map((seg) => (
             <div
               key={seg.id}
-              className={`rounded-xl py-2 px-1 text-[11px] font-bold transition-colors ${
+              className={`rounded-xl py-2 px-1 text-[11px] font-bold transition-all duration-500 ${
                 running && phaseKey === seg.id
                   ? seg.id === 'in2'
-                    ? 'bg-[#9E6A1C] dark:bg-[#E3BE7A] text-white dark:text-[#1D160B]'
-                    : 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716]'
-                  : 'bg-[#F2EBE0] dark:bg-[#202D2A] text-[#7A6F61] dark:text-[#8B9992]'
+                    ? 'bg-[#9E6A1C] dark:bg-[#E3BE7A] text-white dark:text-[#1D160B] scale-[1.03]'
+                    : 'bg-[#14635C] dark:bg-[#78C6B7] text-white dark:text-[#101716] scale-[1.03]'
+                  : 'bg-[#F2EBE0] dark:bg-[#202D2A] text-[#7A6F61] dark:text-[#8B9992] opacity-80'
               }`}
             >
               {seg.label}
@@ -455,7 +510,10 @@ export function DoubleSighStudio({defaultChimeEnabled, onComplete}: StudioProps)
         <p className="text-xs text-[#7A6F61] dark:text-[#8B9992] tabular-nums mt-3">
           دور {toPersianDigits(currentRound)} از {toPersianDigits(rounds)} · {label}
         </p>
-        <p className="text-sm font-semibold text-[#221F1A] dark:text-[#F4EFE6] mt-1.5 max-w-sm leading-relaxed">
+        <p
+          key={finished ? 'sigh-done' : phaseKey}
+          className="animate-breath-phase text-sm font-semibold text-[#221F1A] dark:text-[#F4EFE6] mt-1.5 max-w-sm leading-relaxed"
+        >
           {cue}
         </p>
 

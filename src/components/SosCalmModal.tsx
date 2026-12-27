@@ -139,12 +139,28 @@ export function SosCalmModal({
           {view === 'sos' ? (
             <>
               <div className="flex flex-col items-center text-center">
-                <div className="relative flex h-36 w-36 items-center justify-center">
+                <div className="relative flex h-40 w-40 items-center justify-center">
                   <div
-                    className="breath-orb h-28 w-28 rounded-full bg-[#E3EFEB] dark:bg-[#1A302B] flex items-center justify-center"
+                    aria-hidden="true"
+                    className={`breath-glow-halo absolute inset-3 rounded-full bg-[#14534A]/14 dark:bg-[#75C2B2]/16 blur-xl pointer-events-none ${
+                      !running && secondsLeft > 0 ? 'animate-breath-ring' : ''
+                    }`}
+                    style={{
+                      transform: running ? (isInhale ? 'scale(1.28)' : 'scale(0.84)') : 'scale(1)',
+                      opacity: running ? (isInhale ? 0.9 : 0.35) : 0.5,
+                      transitionDuration: running ? (isInhale ? '4000ms' : '6000ms') : '600ms',
+                    }}
+                  />
+                  <div
+                    className={`breath-orb relative h-28 w-28 rounded-full bg-[#E3EFEB] dark:bg-[#1A302B] border border-[#14534A]/20 dark:border-[#75C2B2]/25 flex items-center justify-center ${
+                      !running && secondsLeft > 0 ? 'animate-breath-idle' : ''
+                    }`}
                     style={{
                       transform: running ? (isInhale ? 'scale(1.22)' : 'scale(0.86)') : 'scale(1)',
-                      transitionDuration: running ? (isInhale ? '4000ms' : '6000ms') : '400ms',
+                      boxShadow: running && isInhale
+                        ? '0 12px 32px -10px rgba(20, 83, 74, 0.35)'
+                        : '0 6px 20px -12px rgba(20, 83, 74, 0.16)',
+                      transitionDuration: running ? (isInhale ? '4000ms' : '6000ms') : '600ms',
                     }}
                   >
                     <div className="flex flex-col items-center">
@@ -155,7 +171,10 @@ export function SosCalmModal({
                     </div>
                   </div>
                 </div>
-                <p className="text-sm font-semibold text-[#17211F] dark:text-[#EEF2F0] mt-2">
+                <p
+                  key={secondsLeft === 0 ? 'sos-done' : running ? (isInhale ? 'sos-in' : 'sos-out') : 'sos-idle'}
+                  className="animate-breath-phase text-sm font-semibold text-[#17211F] dark:text-[#EEF2F0] mt-2"
+                >
                   {secondsLeft === 0
                     ? 'این نود ثانیه مالِ خودت بود؛ هر وقت خواستی دوباره ادامه بده'
                     : running

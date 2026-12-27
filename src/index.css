@@ -148,26 +148,121 @@
   scrollbar-width: none;
 }
 
-/* Breath orb gentle hardware-accelerated animation */
+/* Sanctuary motion tokens, gentle button interactions & breath orb animations */
 @media (prefers-reduced-motion: no-preference) {
+  :root {
+    --ease-sanctuary: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-breath: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+
+  button:not(:disabled),
+  a[role='button'] {
+    transition:
+      transform 240ms var(--ease-sanctuary),
+      background-color 220ms var(--ease-sanctuary),
+      border-color 220ms var(--ease-sanctuary),
+      color 220ms var(--ease-sanctuary),
+      box-shadow 260ms var(--ease-sanctuary),
+      opacity 200ms ease;
+  }
+
+  button:not(:disabled):active,
+  a[role='button']:active {
+    transform: scale(0.968);
+    transition-duration: 110ms;
+  }
+
+  button:not(:disabled):focus-visible,
+  a[role='button']:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+    outline-offset: 2px;
+  }
+
   .breath-orb {
-    transition-property: transform, opacity;
-    transition-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+    will-change: transform, opacity;
+    transition-property: transform, opacity, background-color, border-color, box-shadow;
+    transition-timing-function: var(--ease-breath);
+  }
+
+  .breath-glow-halo {
+    will-change: transform, opacity;
+    transition-property: transform, opacity, background-color, border-color;
+    transition-timing-function: var(--ease-breath);
+  }
+
+  @keyframes breath-idle-sway {
+    0%, 100% {
+      transform: scale(0.965);
+      opacity: 0.72;
+    }
+    50% {
+      transform: scale(1.035);
+      opacity: 0.96;
+    }
+  }
+
+  @keyframes breath-ring-drift {
+    0%, 100% {
+      transform: scale(0.92);
+      opacity: 0.28;
+    }
+    50% {
+      transform: scale(1.08);
+      opacity: 0.56;
+    }
+  }
+
+  @keyframes breath-hold-glow {
+    0%, 100% {
+      opacity: 0.78;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1.028);
+    }
+  }
+
+  @keyframes breath-phase-fade {
+    0% {
+      opacity: 0;
+      transform: translateY(5px) scale(0.985);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .animate-breath-idle {
+    animation: breath-idle-sway 5.6s var(--ease-breath) infinite;
+  }
+
+  .animate-breath-ring {
+    animation: breath-ring-drift 6.4s var(--ease-breath) infinite;
+  }
+
+  .animate-breath-hold {
+    animation: breath-hold-glow 2.4s var(--ease-breath) infinite;
+  }
+
+  .animate-breath-phase {
+    animation: breath-phase-fade 460ms var(--ease-sanctuary) both;
   }
 
   @keyframes subtle-rise {
     from {
       opacity: 0;
-      transform: translateY(8px);
+      transform: translateY(10px) scale(0.992);
     }
     to {
       opacity: 1;
-      transform: translateY(0);
+      transform: translateY(0) scale(1);
     }
   }
 
   .animate-enter {
-    animation: subtle-rise 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: subtle-rise 360ms var(--ease-sanctuary) both;
   }
 
   @keyframes cozy-float-up {

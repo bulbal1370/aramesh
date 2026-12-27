@@ -17,6 +17,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+const IS_VERCEL = Boolean(process.env.VERCEL);
 
 const MODEL = (process.env.AI_MODEL || '').trim() || 'gemini-helium';
 const CUSTOM_BASE_URL = (process.env.AI_BASE_URL || '').trim();
@@ -238,8 +239,9 @@ function noteUpstreamError(err: unknown): void {
   console.warn('[aramesh] Upstream AI unavailable; serving local fallback.');
 }
 
-async function startServer() {
+export function createApiApp(): express.Express {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({limit: '5mb'}));
 
   app.use((_req, res, next) => {
@@ -252,6 +254,8 @@ async function startServer() {
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       status: 'ok',
+      runtime: IS_VERCEL ? 'vercel-serverless' : 'node',
+      persistentStorage: !IS_VERCEL,
       aiConfigured: Boolean(ai && !aiScopeUnavailable),
       model: MODEL,
       customBaseUrlEnabled: Boolean(VALID_BASE_URL),
@@ -259,9 +263,17 @@ async function startServer() {
     });
   });
 
-  // --- Server-Side User Vault Persistence (when user selects "ذخیره در سامانه") ---
-  const VAULT_DIR = path.resolve(__dirname, 'data', 'user_vaults');
+  // --- Server-Side User Vault Persistence (uses /tmp on Vercel serverless; durable cross-device sync uses Firebase Firestore) ---
+  const DATA_ROOT = IS_VERCEL ? '/tmp/aramesh_data' : path.resolve(__dirname, 'data');
+  const VAULT_DIR = path.join(DATA_ROOT, 'user_vaults');
   const VAULT_KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
+
+  if (IS_VERCEL) {
+    app.use('/api/user-vault', (_req, res, next) => {
+      res.setHeader('X-Storage-Ephemeral', 'true');
+      next();
+    });
+  }
 
   function resolveVaultFile(rawKey: string): string | null {
     const clean = (rawKey || '').trim();
@@ -370,7 +382,6 @@ async function startServer() {
   });
 
   // --- Server-Side Admin Username/Password Auth & User/Role Management (scrypt + Bearer token) ---
-  const DATA_ROOT = path.resolve(__dirname, 'data');
   const ADMIN_STORE_FILE = path.resolve(DATA_ROOT, 'admin_accounts.json');
   const ENV_ADMIN_USERNAME = (process.env.ADMIN_USERNAME || '').trim() || 'admin';
   const ENV_ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || '').trim();
@@ -1875,6 +1886,12 @@ async function startServer() {
     }
   });
 
+  return app;
+}
+
+async function startServer() {
+  const app = createApiApp();
+
   if (!IS_PROD) {
     const {createServer: createViteServer} = await import('vite');
     const vite = await createViteServer({
@@ -1897,7 +1914,9 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start Sokoon server:', err);
-  process.exit(1);
-});
+if (!IS_VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start Sokoon server:', err);
+    process.exit(1);
+  });
+}
